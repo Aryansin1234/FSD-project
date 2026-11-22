@@ -1,56 +1,101 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
-  Users, AlertTriangle, CheckSquare, Brain, TrendingUp, ChevronRight,
-  Activity, Cpu, ArrowRight, Shield, Clock
+  Users, AlertTriangle, CheckSquare, Activity, Brain, Cpu, ArrowRight,
+  Search, UserMinus, UserPlus
 } from 'lucide-react';
-import {
-  BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
-  LineChart, Line, Legend, Cell
-} from 'recharts';
 import { Topbar } from '@/components/layout/Topbar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import {
-  teamMembers, tasks, burnoutSnapshots, skillMatchCandidates, workloadData, skillHeatmapData
-} from '@/lib/mock-data';
 import { cn } from '@/lib/utils';
 
-const burnoutBandColor = {
-  low: { bg: 'bg-emerald-500/10', text: 'text-emerald-600', border: 'border-emerald-500/20', bar: '#10b981' },
-  medium: { bg: 'bg-amber-500/10', text: 'text-amber-600', border: 'border-amber-500/20', bar: '#f59e0b' },
-  high: { bg: 'bg-red-500/10', text: 'text-red-600', border: 'border-red-500/20', bar: '#ef4444' },
-  critical: { bg: 'bg-red-900/20', text: 'text-red-500', border: 'border-red-500/30', bar: '#b91c1c' },
-};
+interface TeamMember {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  role: string;
+  department?: { name: string } | null;
+  skills: { skill: { name: string } }[];
+  tasksAssigned: { id: string }[];
+  burnoutSnapshots: { riskBand: string; riskScore: number }[];
+}
 
-const heatmapColor = (v: number) => {
-  if (v === 0) return { bg: 'bg-muted', text: 'text-muted-foreground' };
-  if (v >= 5) return { bg: 'bg-emerald-500/20', text: 'text-emerald-700 dark:text-emerald-400' };
-  if (v >= 4) return { bg: 'bg-blue-500/20', text: 'text-blue-700 dark:text-blue-400' };
-  if (v >= 3) return { bg: 'bg-amber-500/20', text: 'text-amber-700 dark:text-amber-400' };
-  if (v >= 2) return { bg: 'bg-orange-500/20', text: 'text-orange-700 dark:text-orange-400' };
-  return { bg: 'bg-red-500/20', text: 'text-red-700 dark:text-red-400' };
+interface CurrentUser {
+  id: string;
+  role: string;
+}
+
+const burnoutBandColor: Record<string, { bg: string; text: string; border: string }> = {
+  low: { bg: 'bg-emerald-500/10', text: 'text-emerald-600', border: 'border-emerald-500/20' },
+  medium: { bg: 'bg-amber-500/10', text: 'text-amber-600', border: 'border-amber-500/20' },
+  high: { bg: 'bg-red-500/10', text: 'text-red-600', border: 'border-red-500/20' },
+  critical: { bg: 'bg-red-900/20', text: 'text-red-500', border: 'border-red-500/30' },
 };
 
 export default function TeamPage() {
-  const [selectedTask, setSelectedTask] = useState(tasks.find(t => !t.assignedTo && t.status === 'open'));
-  const openTasks = tasks.filter(t => !t.assignedTo || t.status === 'open');
-  const atRisk = burnoutSnapshots.filter(b => b.riskBand === 'high' || b.riskBand === 'critical');
+  const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
+  const [team, setTeam] = useState<TeamMember[]>([]);
+  const [search, setSearch] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [actionLoading, setActionLoading] = useState<string | null>(null);
+
+  const fetchCurrentUser = useCallback(async () => {
+    const res = await fetch('/api/auth/me');
+    if (res.ok) setCurrentUser(await res.json());
+  }, []);
+
+  const fetchTeam = useCallback(async () => {
+    if (!currentUser) return;
+    setLoading(true);
+    try {
+      const params = new URLSearchParams();
+      if (['manager', 'admin', 'executive'].includes(currentUser.role)) {
+        params.set('managerId', currentUser.id);
+      }
+      if (search) params.set('search', search);
+      const res = await fetch(`/api/users?${params}`);
+      const data = await res.json();
+      setTeam(Array.isArray(data) ? data : []);
+    } finally {
+      setLoading(false);
+    }
+  }, [currentUser, search]);
+
+  useEffect(() => { fetchCurrentUser(); }, [fetchCurrentUser]);
+  useEffect(() => { if (currentUser) fetchTeam(); }, [currentUser, fetchTeam]);
+
+  const deallocate = async (memberId: string, name: string) => {
+    if (!confirm(`Remove ${name} from your team? They will no longer report to you.`)) return;
+    setActionLoading(memberId);
+    try {
+      await fetch(`/api/users/${memberId}/deallocate`, { method: 'POST' });
+      await fetchTeam();
+    } finally {
+      setActionLoading(null);
+    }
+  };
+
+  const isManager = currentUser && ['manager', 'admin', 'executive'].includes(currentUser.role);
+  const atRisk = team.filter(m => {
+    const snap = m.burnoutSnapshots[0];
+    return snap && (snap.riskBand === 'high' || snap.riskBand === 'critical');
+  });
 
   return (
     <div>
       <Topbar title="Team Management" />
       <div className="p-6 space-y-6">
-        {/* Header stats */}
+        {/* Stats */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           {[
-            { label: 'Team Size', value: teamMembers.length, icon: Users, color: 'text-indigo-500', bg: 'bg-indigo-500/10' },
-            { label: 'Open Tasks', value: openTasks.length, icon: CheckSquare, color: 'text-blue-500', bg: 'bg-blue-500/10' },
-            { label: 'At Risk', value: atRisk.length, icon: AlertTriangle, color: 'text-red-500', bg: 'bg-red-500/10', alert: true },
-            { label: 'Avg Utilization', value: `${Math.round(workloadData.reduce((s, m) => s + m.utilization, 0) / workloadData.length)}%`, icon: Activity, color: 'text-emerald-500', bg: 'bg-emerald-500/10' },
+            { label: 'Team Size', value: team.length, icon: Users, color: 'text-indigo-500', bg: 'bg-indigo-500/10' },
+            { label: 'Open Tasks', value: team.reduce((s, m) => s + m.tasksAssigned.length, 0), icon: CheckSquare, color: 'text-blue-500', bg: 'bg-blue-500/10' },
+            { label: 'At Risk', value: atRisk.length, icon: AlertTriangle, color: 'text-red-500', bg: 'bg-red-500/10', alert: atRisk.length > 0 },
+            { label: 'Total Skills', value: new Set(team.flatMap(m => m.skills.map(s => s.skill.name))).size, icon: Activity, color: 'text-emerald-500', bg: 'bg-emerald-500/10' },
           ].map((card) => (
-            <div key={card.label} className={cn('bg-card border rounded-2xl p-5', card.alert ? 'border-red-500/30' : 'border-border')}>
+            <div key={card.label} className={cn('bg-card border rounded-2xl p-5', (card as { alert?: boolean }).alert ? 'border-red-500/30' : 'border-border')}>
               <div className="flex items-center justify-between mb-3">
                 <span className="text-muted-foreground text-sm">{card.label}</span>
                 <div className={cn('p-2 rounded-xl', card.bg)}>
@@ -67,24 +112,22 @@ export default function TeamPage() {
           <div className="p-4 rounded-2xl border border-red-500/30 bg-red-500/5">
             <div className="flex items-center gap-2 mb-3">
               <AlertTriangle className="w-4 h-4 text-red-500" />
-              <span className="font-semibold text-red-600 text-sm">Burnout Alerts — {atRisk.length} team member{atRisk.length > 1 ? 's' : ''} at high risk</span>
+              <span className="font-semibold text-red-600 text-sm">Burnout Alerts — {atRisk.length} at high risk</span>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {atRisk.map(b => {
-                const member = teamMembers.find(m => m.id === b.userId);
-                if (!member) return null;
+              {atRisk.map(m => {
+                const snap = m.burnoutSnapshots[0];
+                const bc = burnoutBandColor[snap?.riskBand || 'low'];
                 return (
-                  <div key={b.userId} className="flex items-center gap-3 p-3 rounded-xl bg-red-500/5 border border-red-500/20">
+                  <div key={m.id} className="flex items-center gap-3 p-3 rounded-xl bg-red-500/5 border border-red-500/20">
                     <div className="w-8 h-8 rounded-full bg-red-500/20 flex items-center justify-center text-xs font-bold text-red-600">
-                      {member.name.split(' ').map(n => n[0]).join('')}
+                      {m.firstName[0]}{m.lastName[0]}
                     </div>
                     <div className="flex-1">
-                      <div className="text-sm font-medium">{member.name}</div>
-                      <div className="text-xs text-muted-foreground">Score: {b.riskScore}/100 · {member.weeklyHours}h this week</div>
+                      <div className="text-sm font-medium">{m.firstName} {m.lastName}</div>
+                      <div className="text-xs text-muted-foreground">Score: {snap?.riskScore ?? '—'}/100</div>
                     </div>
-                    <Badge className={cn(burnoutBandColor[b.riskBand].bg, burnoutBandColor[b.riskBand].text, burnoutBandColor[b.riskBand].border, 'text-xs capitalize')}>
-                      {b.riskBand}
-                    </Badge>
+                    <Badge className={cn(bc.bg, bc.text, bc.border, 'text-xs capitalize')}>{snap?.riskBand}</Badge>
                   </div>
                 );
               })}
@@ -92,206 +135,73 @@ export default function TeamPage() {
           </div>
         )}
 
-        {/* Workload chart */}
-        <div className="bg-card border border-border rounded-2xl p-5">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h3 className="font-semibold">Team Workload Distribution</h3>
-              <p className="text-muted-foreground text-xs mt-0.5">Current week utilization vs. capacity</p>
-            </div>
-          </div>
-          <ResponsiveContainer width="100%" height={200}>
-            <BarChart data={workloadData} barGap={4}>
-              <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-              <XAxis dataKey="name" tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }}
-                tickFormatter={(v) => v.split(' ')[0]} />
-              <YAxis tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} />
-              <Tooltip contentStyle={{ background: 'hsl(var(--card))', border: '1px solid hsl(var(--border))', borderRadius: 12, fontSize: 12 }} />
-              <Bar dataKey="hours" name="Hours Logged" radius={[6, 6, 0, 0]}>
-                {workloadData.map((entry) => (
-                  <Cell key={entry.name} fill={entry.utilization > 90 ? '#ef4444' : entry.utilization > 75 ? '#f59e0b' : '#6366f1'} />
-                ))}
-              </Bar>
-              <Bar dataKey="capacity" name="Capacity (40h)" fill="#e5e7eb" opacity={0.4} radius={[6, 6, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
-        </div>
-
-        {/* Skill heatmap + AI Matcher side by side */}
-        <div className="grid grid-cols-1 lg:grid-cols-5 gap-6">
-          {/* Skill heatmap */}
-          <div className="lg:col-span-3 bg-card border border-border rounded-2xl p-5">
-            <h3 className="font-semibold mb-4">Team Skill Heatmap</h3>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr>
-                    <th className="text-left text-xs text-muted-foreground pb-2 w-24">Member</th>
-                    {skillHeatmapData.skills.map(s => (
-                      <th key={s} className="text-center text-xs text-muted-foreground pb-2 px-1 min-w-14">
-                        {s.split('/')[0]}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {skillHeatmapData.members.map((member, mi) => (
-                    <tr key={member}>
-                      <td className="py-1 pr-3 text-xs font-medium">{member}</td>
-                      {skillHeatmapData.matrix[mi].map((val, si) => {
-                        const c = heatmapColor(val);
-                        return (
-                          <td key={si} className="py-1 px-1 text-center">
-                            <div className={cn('mx-auto w-9 h-7 rounded-lg flex items-center justify-center text-xs font-bold', c.bg, c.text)}>
-                              {val > 0 ? val : '—'}
-                            </div>
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {/* Legend */}
-              <div className="flex items-center gap-3 mt-4 flex-wrap">
-                {[
-                  { label: 'Expert (5)', color: 'bg-emerald-500/20 text-emerald-700' },
-                  { label: 'Advanced (4)', color: 'bg-blue-500/20 text-blue-700' },
-                  { label: 'Intermediate (3)', color: 'bg-amber-500/20 text-amber-700' },
-                  { label: 'Novice (2)', color: 'bg-orange-500/20 text-orange-700' },
-                  { label: 'Beginner (1)', color: 'bg-red-500/20 text-red-700' },
-                ].map(l => (
-                  <div key={l.label} className="flex items-center gap-1.5">
-                    <div className={cn('w-5 h-4 rounded text-[9px] flex items-center justify-center font-bold', l.color)}>
-                      {l.label[0]}
-                    </div>
-                    <span className="text-xs text-muted-foreground">{l.label}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* AI Task Matcher */}
-          <div className="lg:col-span-2 bg-card border border-border rounded-2xl p-5">
-            <div className="flex items-center gap-2 mb-4">
-              <div className="p-1.5 rounded-lg bg-indigo-500/10">
-                <Brain className="w-4 h-4 text-indigo-500" />
-              </div>
-              <h3 className="font-semibold">AI Task Matcher</h3>
-            </div>
-
-            {/* Task selector */}
-            <div className="mb-4">
-              <div className="text-xs text-muted-foreground mb-2">Select a task to match:</div>
-              <div className="space-y-1">
-                {openTasks.slice(0, 3).map(t => (
-                  <button key={t.id} onClick={() => setSelectedTask(t)}
-                    className={cn(
-                      'w-full text-left px-3 py-2.5 rounded-xl text-sm transition-all',
-                      selectedTask?.id === t.id
-                        ? 'bg-indigo-500/10 border border-indigo-500/30 text-indigo-700 dark:text-indigo-300'
-                        : 'border border-border hover:border-indigo-500/20 hover:bg-muted/50'
-                    )}>
-                    <div className="font-medium truncate">{t.title}</div>
-                    <div className="text-xs text-muted-foreground mt-0.5">
-                      {t.requiredSkills.slice(0, 2).map(s => s.skillName).join(', ')}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            {/* Match results */}
-            {selectedTask && (
-              <div className="space-y-2">
-                <div className="text-xs text-muted-foreground mb-2 flex items-center gap-1">
-                  <Cpu className="w-3 h-3 text-indigo-500" />
-                  Top candidates for this task:
-                </div>
-                {skillMatchCandidates.map((c, i) => (
-                  <div key={c.userId} className={cn(
-                    'p-3 rounded-xl border transition-all',
-                    i === 0 ? 'border-emerald-500/30 bg-emerald-500/5' : 'border-border'
-                  )}>
-                    <div className="flex items-center gap-2 mb-2">
-                      <div className="w-6 h-6 rounded-full flex items-center justify-center text-[10px] font-bold text-white"
-                        style={{ background: i === 0 ? '#10b981' : i === 1 ? '#6366f1' : '#f59e0b' }}>
-                        #{i + 1}
-                      </div>
-                      <span className="text-sm font-medium">{c.userName}</span>
-                      <span className="ml-auto text-sm font-bold" style={{ color: i === 0 ? '#10b981' : i === 1 ? '#6366f1' : '#f59e0b' }}>
-                        {Math.round(c.matchScore * 100)}%
-                      </span>
-                    </div>
-                    <div className="text-xs text-muted-foreground line-clamp-1">{c.reasons[0]}</div>
-                    {i === 0 && (
-                      <Button size="sm" className="w-full mt-2 h-7 text-xs bg-emerald-500 hover:bg-emerald-600 text-white">
-                        Assign Task <ArrowRight className="w-3 h-3 ml-1" />
-                      </Button>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
         {/* Team members list */}
         <div className="bg-card border border-border rounded-2xl p-5">
           <div className="flex items-center justify-between mb-4">
             <h3 className="font-semibold">Team Members</h3>
-            <Button variant="outline" size="sm" className="text-xs h-7">
-              <Users className="w-3 h-3 mr-1.5" /> Add Member
-            </Button>
+            <div className="flex items-center gap-2">
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
+                <input value={search} onChange={e => setSearch(e.target.value)}
+                  className="pl-8 pr-3 py-1.5 text-xs border border-border rounded-lg bg-card focus:outline-none focus:ring-2 focus:ring-primary/30"
+                  placeholder="Search team..." />
+              </div>
+            </div>
           </div>
-          <div className="space-y-2">
-            {teamMembers.map((member) => {
-              const burnout = burnoutSnapshots.find(b => b.userId === member.id);
-              const bc = burnoutBandColor[member.burnoutBand];
-              return (
-                <div key={member.id} className="flex items-center gap-4 p-3 rounded-xl hover:bg-muted/50 transition-colors">
-                  <div className="w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold text-white flex-shrink-0"
-                    style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)' }}>
-                    {member.name.split(' ').map(n => n[0]).join('')}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="text-sm font-medium">{member.name}</div>
-                    <div className="text-xs text-muted-foreground">{member.role} · {member.activeTasks} active tasks</div>
-                  </div>
-                  {/* Skills pills */}
-                  <div className="hidden md:flex items-center gap-1.5 flex-1">
-                    {member.skills.slice(0, 3).map(s => (
-                      <Badge key={s.id} variant="secondary" className="text-xs">{s.skillName}</Badge>
-                    ))}
-                    {member.skills.length > 3 && (
-                      <Badge variant="secondary" className="text-xs">+{member.skills.length - 3}</Badge>
-                    )}
-                  </div>
-                  {/* Utilization */}
-                  <div className="text-right min-w-24">
+
+          {loading ? (
+            <div className="text-center text-muted-foreground text-sm py-8">Loading team...</div>
+          ) : team.length === 0 ? (
+            <div className="text-center text-muted-foreground text-sm py-8">
+              {search ? `No members matching "${search}"` : 'No team members found'}
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {team.map((member) => {
+                const snap = member.burnoutSnapshots[0];
+                const bc = burnoutBandColor[snap?.riskBand || 'low'];
+                return (
+                  <div key={member.id} className="flex items-center gap-4 p-3 rounded-xl hover:bg-muted/50 transition-colors">
+                    <div className="w-9 h-9 rounded-full flex items-center justify-center text-sm font-bold text-white flex-shrink-0"
+                      style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)' }}>
+                      {member.firstName[0]}{member.lastName[0]}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-medium">{member.firstName} {member.lastName}</div>
+                      <div className="text-xs text-muted-foreground capitalize">{member.role} · {member.tasksAssigned.length} active tasks · {member.department?.name || '—'}</div>
+                    </div>
+                    {/* Skills */}
+                    <div className="hidden md:flex items-center gap-1.5 flex-1 max-w-48">
+                      {member.skills.slice(0, 3).map((s, i) => (
+                        <Badge key={i} variant="secondary" className="text-xs">{s.skill.name}</Badge>
+                      ))}
+                      {member.skills.length > 3 && (
+                        <Badge variant="secondary" className="text-xs">+{member.skills.length - 3}</Badge>
+                      )}
+                    </div>
+                    {/* Burnout badge */}
                     <div className="flex items-center gap-2">
-                      <div className="flex-1 h-1.5 rounded-full bg-muted w-20">
-                        <div className="h-full rounded-full transition-all"
-                          style={{
-                            width: `${member.utilization}%`,
-                            background: member.utilization > 90 ? '#ef4444' : member.utilization > 75 ? '#f59e0b' : '#6366f1',
-                          }} />
-                      </div>
-                      <span className={cn('text-xs font-medium', member.utilization > 90 ? 'text-red-500' : member.utilization > 75 ? 'text-amber-500' : 'text-foreground')}>
-                        {member.utilization}%
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-end gap-1 mt-1">
-                      <Badge className={cn('text-[10px] border capitalize', bc.bg, bc.text, bc.border)}>
-                        {member.burnoutBand}
-                      </Badge>
+                      {snap && (
+                        <Badge className={cn('text-[10px] border capitalize', bc.bg, bc.text, bc.border)}>
+                          {snap.riskBand}
+                        </Badge>
+                      )}
+                      {/* De-allocate button (managers only) */}
+                      {isManager && currentUser.id !== member.id && (
+                        <Button variant="ghost" size="sm"
+                          onClick={() => deallocate(member.id, `${member.firstName} ${member.lastName}`)}
+                          disabled={actionLoading === member.id}
+                          className="h-7 text-xs text-red-500 hover:text-red-600 hover:bg-red-500/10 gap-1">
+                          <UserMinus className="w-3 h-3" />
+                          {actionLoading === member.id ? '...' : 'Remove'}
+                        </Button>
+                      )}
                     </div>
                   </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
     </div>

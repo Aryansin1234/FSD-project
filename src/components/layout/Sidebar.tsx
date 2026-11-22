@@ -2,20 +2,29 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { useState, useEffect } from 'react';
 import {
   LayoutDashboard, CheckSquare, Zap, BarChart3, FolderKanban,
-  Clock, User, Settings, Users, Shield, ChevronRight, Cpu, TrendingUp
+  Clock, Settings, Users, Shield, ChevronRight, Cpu, TrendingUp,
+  FileBarChart, LogOut
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { currentUser } from '@/lib/mock-data';
 import { Badge } from '@/components/ui/badge';
+
+interface SidebarUser {
+  id: string;
+  firstName: string;
+  lastName: string;
+  role: string;
+}
 
 const navItems = [
   { href: '/overview', label: 'Overview', icon: LayoutDashboard },
-  { href: '/tasks', label: 'Tasks', icon: CheckSquare, badge: '5' },
+  { href: '/tasks', label: 'Tasks', icon: CheckSquare },
   { href: '/projects', label: 'Projects', icon: FolderKanban },
   { href: '/skills', label: 'My Skills', icon: Zap },
   { href: '/effort', label: 'Effort Log', icon: Clock },
+  { href: '/reports', label: 'Reports', icon: FileBarChart },
   { href: '/analytics', label: 'Analytics', icon: BarChart3 },
   { href: '/team', label: 'Team', icon: Users },
   { href: '/career', label: 'Career Path', icon: TrendingUp },
@@ -27,6 +36,18 @@ const adminItems = [
 
 export function Sidebar() {
   const pathname = usePathname();
+  const [user, setUser] = useState<SidebarUser | null>(null);
+
+  useEffect(() => {
+    fetch('/api/auth/me').then(r => r.ok ? r.json() : null).then(data => {
+      if (data) setUser(data);
+    });
+  }, []);
+
+  const handleLogout = async () => {
+    await fetch('/api/auth/logout', { method: 'POST' });
+    window.location.href = '/login';
+  };
 
   return (
     <aside className="fixed left-0 top-0 h-full w-64 flex flex-col z-40"
@@ -70,7 +91,7 @@ export function Sidebar() {
           );
         })}
 
-        {(currentUser.role === 'admin' || currentUser.role === 'manager') && (
+        {(user?.role === 'admin' || user?.role === 'manager' || user?.role === 'executive') && (
           <>
             <div className="pt-4 pb-2 px-3">
               <span className="text-[10px] uppercase tracking-widest text-sidebar-foreground/30 font-semibold">Administration</span>
@@ -95,21 +116,24 @@ export function Sidebar() {
       </nav>
 
       {/* User profile at bottom */}
-      <div className="p-4 border-t border-sidebar-border">
-        <Link href="/profile"
-          className="flex items-center gap-3 p-2 rounded-lg hover:bg-sidebar-accent/50 transition-colors cursor-pointer">
+      <div className="p-4 border-t border-sidebar-border space-y-1">
+        <div className="flex items-center gap-3 p-2 rounded-lg">
           <div className="w-8 h-8 rounded-full flex items-center justify-center text-white text-sm font-bold flex-shrink-0"
             style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)' }}>
-            {currentUser.firstName[0]}{currentUser.lastName[0]}
+            {user ? `${user.firstName[0]}${user.lastName[0]}` : '?'}
           </div>
           <div className="flex-1 min-w-0">
             <div className="text-sm font-medium text-sidebar-foreground truncate">
-              {currentUser.firstName} {currentUser.lastName}
+              {user ? `${user.firstName} ${user.lastName}` : 'Loading...'}
             </div>
-            <div className="text-[11px] text-sidebar-foreground/50 capitalize">{currentUser.role}</div>
+            <div className="text-[11px] text-sidebar-foreground/50 capitalize">{user?.role || ''}</div>
           </div>
-          <Settings className="w-3.5 h-3.5 text-sidebar-foreground/30 flex-shrink-0" />
-        </Link>
+        </div>
+        <button onClick={handleLogout}
+          className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs text-sidebar-foreground/50 hover:text-red-400 hover:bg-red-500/10 transition-colors">
+          <LogOut className="w-3.5 h-3.5" />
+          Sign out
+        </button>
       </div>
     </aside>
   );

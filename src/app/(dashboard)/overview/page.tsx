@@ -1,21 +1,43 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
   CheckSquare, Clock, Zap, TrendingUp, Brain, AlertTriangle,
   CheckCircle2, Circle, ArrowUpRight, Cpu, ChevronRight, Plus
 } from 'lucide-react';
 import {
-  RadarChart, PolarGrid, PolarAngleAxis, Radar, ResponsiveContainer,
-  AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid
+  AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContainer
 } from 'recharts';
 import { Topbar } from '@/components/layout/Topbar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { currentUser, tasks, effortLogs, velocityData } from '@/lib/mock-data';
-import { PROFICIENCY_LABELS } from '@/types';
 import { cn } from '@/lib/utils';
 import Link from 'next/link';
+
+interface User {
+  id: string;
+  firstName: string;
+  lastName: string;
+  role: string;
+  department?: { name: string } | null;
+  skills: { skill: { name: string }; proficiency: string }[];
+  burnoutSnapshots: { riskScore: number; riskBand: string }[];
+}
+
+interface Task {
+  id: string;
+  title: string;
+  status: string;
+  priority: string;
+  deadline?: string | null;
+  project: { name: string };
+}
+
+interface EffortLog {
+  id: string;
+  date: string;
+  hours: number;
+}
 
 const priorityColor: Record<string, string> = {
   critical: 'text-red-500',
@@ -31,30 +53,76 @@ const statusIcon = (status: string) => {
   return <Circle className="w-4 h-4 text-muted-foreground" />;
 };
 
-export default function OverviewPage() {
-  const myTasks = tasks.filter(t => t.assignedTo === currentUser.id && t.status !== 'completed').slice(0, 5);
-  const thisWeekLogs = effortLogs.filter(l => l.userId === currentUser.id);
-  const totalHours = thisWeekLogs.reduce((sum, l) => sum + l.hours, 0);
+function getWeekStart() {
+  const d = new Date();
+  const day = d.getDay();
+  const diff = d.getDate() - day + (day === 0 ? -6 : 1);
+  d.setDate(diff);
+  d.setHours(0, 0, 0, 0);
+  return d;
+}
 
-  const radarData = currentUser.skills.slice(0, 6).map(s => ({
-    skill: s.skillName.split('/')[0],
-    value: (s.proficiency / 5) * 100,
-  }));
+export default function OverviewPage() {
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [effortLogs, setEffortLogs] = useState<EffortLog[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const fetchData = useCallback(async () => {
+    try {
+      const meRes = await fetch('/api/auth/me');
+      if (!meRes.ok) return;
+      const user: User = await meRes.json();
+      setCurrentUser(user);
+
+      const [taskRes, effortRes] = await Promise.all([
+        fetch(`/api/tasks?assignedTo=${user.id}`),
+        fetch(`/api/effort?userId=${user.id}&weekStart=${getWeekStart().toISOString().split('T')[0]}`),
+      ]);
+
+      if (taskRes.ok) {
+        const t = await taskRes.json();
+        setTasks(Array.isArray(t) ? t.filter((task: Task) => task.status !== 'completed').slice(0, 5) : []);
+      }
+      if (effortRes.ok) {
+        const e = await effortRes.json();
+        setEffortLogs(Array.isArray(e) ? e.map((l: EffortLog) => ({ ...l, hours: Number(l.hours) })) : []);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { fetchData(); }, [fetchData]);
+
+  const totalHours = effortLogs.reduce((sum, l) => sum + l.hours, 0);
 
   const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri'];
   const dailyHours = days.map((day, i) => {
-    const dayLogs = thisWeekLogs.filter(l => {
+    const dayLogs = effortLogs.filter(l => {
       const d = new Date(l.date).getDay();
       return d === i + 1;
     });
     return { day, hours: dayLogs.reduce((s, l) => s + l.hours, 0) };
   });
 
+  const burnout = currentUser?.burnoutSnapshots?.[0];
+  const skillCount = currentUser?.skills?.length ?? 0;
+
   const suggestedSkills = [
     { name: 'Docker', source: 'AI Inferred', confidence: 87 },
     { name: 'GraphQL', source: 'Peer Endorsement', confidence: 72 },
     { name: 'Kubernetes', source: 'Task History', confidence: 65 },
   ];
+
+  if (loading) {
+    return (
+      <div>
+        <Topbar title="Overview" />
+        <div className="flex items-center justify-center h-64 text-muted-foreground">Loading dashboard...</div>
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -68,17 +136,17 @@ export default function OverviewPage() {
           <div className="relative flex items-center justify-between">
             <div>
               <div className="text-white/60 text-sm mb-1">Good morning,</div>
-              <h2 className="text-2xl font-bold text-white">{currentUser.firstName} {currentUser.lastName}</h2>
+              <h2 className="text-2xl font-bold text-white">{currentUser?.firstName} {currentUser?.lastName}</h2>
               <div className="flex items-center gap-3 mt-2">
                 <Badge className="bg-white/10 text-white/80 border-white/20 text-xs">
-                  {currentUser.department}
+                  {currentUser?.department?.name ?? 'No Department'}
                 </Badge>
-                <span className="text-white/50 text-sm capitalize">{currentUser.role}</span>
+                <span className="text-white/50 text-sm capitalize">{currentUser?.role}</span>
               </div>
             </div>
             <div className="hidden sm:flex items-center gap-3">
               <div className="text-center p-4 rounded-xl bg-white/10">
-                <div className="text-2xl font-bold text-white">{myTasks.length}</div>
+                <div className="text-2xl font-bold text-white">{tasks.length}</div>
                 <div className="text-white/60 text-xs">Active Tasks</div>
               </div>
               <div className="text-center p-4 rounded-xl bg-white/10">
@@ -86,7 +154,7 @@ export default function OverviewPage() {
                 <div className="text-white/60 text-xs">This Week</div>
               </div>
               <div className="text-center p-4 rounded-xl bg-white/10">
-                <div className="text-2xl font-bold text-white">{currentUser.skills.length}</div>
+                <div className="text-2xl font-bold text-white">{skillCount}</div>
                 <div className="text-white/60 text-xs">Skills</div>
               </div>
             </div>
@@ -96,10 +164,10 @@ export default function OverviewPage() {
         {/* Stats cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           {[
-            { label: 'Active Tasks', value: myTasks.length, icon: CheckSquare, color: 'text-indigo-500', bg: 'bg-indigo-500/10', change: '+2 this week' },
-            { label: 'Hours Logged', value: `${totalHours.toFixed(0)}h`, icon: Clock, color: 'text-blue-500', bg: 'bg-blue-500/10', change: `${currentUser.utilization}% utilization` },
-            { label: 'Skill Score', value: '78', icon: Zap, color: 'text-amber-500', bg: 'bg-amber-500/10', change: '+3 this month' },
-            { label: 'Burnout Risk', value: 'Low', icon: TrendingUp, color: 'text-emerald-500', bg: 'bg-emerald-500/10', change: `${currentUser.burnoutScore}/100 score` },
+            { label: 'Active Tasks', value: tasks.length, icon: CheckSquare, color: 'text-indigo-500', bg: 'bg-indigo-500/10', change: 'assigned to you' },
+            { label: 'Hours Logged', value: `${totalHours.toFixed(0)}h`, icon: Clock, color: 'text-blue-500', bg: 'bg-blue-500/10', change: `${Math.round((totalHours / 40) * 100)}% utilization` },
+            { label: 'Skills', value: skillCount, icon: Zap, color: 'text-amber-500', bg: 'bg-amber-500/10', change: 'in your profile' },
+            { label: 'Burnout Risk', value: burnout?.riskBand ?? 'Low', icon: TrendingUp, color: 'text-emerald-500', bg: 'bg-emerald-500/10', change: `${burnout?.riskScore ?? 0}/100 score` },
           ].map((card) => (
             <div key={card.label} className="bg-card border border-border rounded-2xl p-5">
               <div className="flex items-center justify-between mb-3">
@@ -108,7 +176,7 @@ export default function OverviewPage() {
                   <card.icon className={cn('w-4 h-4', card.color)} />
                 </div>
               </div>
-              <div className="text-2xl font-bold text-foreground mb-1">{card.value}</div>
+              <div className="text-2xl font-bold text-foreground mb-1 capitalize">{card.value}</div>
               <div className="text-muted-foreground text-xs">{card.change}</div>
             </div>
           ))}
@@ -126,21 +194,28 @@ export default function OverviewPage() {
                 </Button>
               </Link>
             </div>
-            <div className="space-y-2">
-              {myTasks.map((task) => (
-                <div key={task.id} className="flex items-center gap-3 p-3 rounded-xl hover:bg-muted/50 transition-colors cursor-pointer group">
-                  {statusIcon(task.status)}
-                  <div className="flex-1 min-w-0">
-                    <div className="text-sm font-medium truncate">{task.title}</div>
-                    <div className="text-xs text-muted-foreground mt-0.5">{task.projectName} · Due {new Date(task.deadline).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</div>
+            {tasks.length === 0 ? (
+              <div className="text-center text-muted-foreground text-sm py-8">No active tasks assigned to you</div>
+            ) : (
+              <div className="space-y-2">
+                {tasks.map((task) => (
+                  <div key={task.id} className="flex items-center gap-3 p-3 rounded-xl hover:bg-muted/50 transition-colors cursor-pointer group">
+                    {statusIcon(task.status)}
+                    <div className="flex-1 min-w-0">
+                      <div className="text-sm font-medium truncate">{task.title}</div>
+                      <div className="text-xs text-muted-foreground mt-0.5">
+                        {task.project.name}
+                        {task.deadline && ` · Due ${new Date(task.deadline).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`}
+                      </div>
+                    </div>
+                    <div className={cn('text-xs font-medium capitalize', priorityColor[task.priority] || 'text-muted-foreground')}>
+                      {task.priority}
+                    </div>
+                    <ArrowUpRight className="w-3.5 h-3.5 text-muted-foreground/50 opacity-0 group-hover:opacity-100 transition-opacity" />
                   </div>
-                  <div className={cn('text-xs font-medium', priorityColor[task.priority])}>
-                    {task.priority}
-                  </div>
-                  <ArrowUpRight className="w-3.5 h-3.5 text-muted-foreground/50 opacity-0 group-hover:opacity-100 transition-opacity" />
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Effort this week */}
@@ -160,8 +235,8 @@ export default function OverviewPage() {
                   <div className="flex-1 h-2.5 rounded-full bg-muted">
                     <div className="h-full rounded-full transition-all"
                       style={{
-                        width: `${(dailyHours[i].hours / 10) * 100}%`,
-                        background: dailyHours[i].hours > 8 ? '#ef4444' : dailyHours[i].hours > 0 ? '#6366f1' : '#e5e7eb',
+                        width: `${Math.min((dailyHours[i].hours / 10) * 100, 100)}%`,
+                        background: dailyHours[i].hours > 8 ? '#ef4444' : dailyHours[i].hours > 0 ? '#6366f1' : 'transparent',
                       }} />
                   </div>
                   <span className="text-xs font-medium w-10 text-right">
@@ -183,92 +258,37 @@ export default function OverviewPage() {
           </div>
         </div>
 
-        {/* Skill radar + suggestions */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Radar */}
-          <div className="bg-card border border-border rounded-2xl p-5">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="font-semibold">Skill Radar</h3>
-              <Link href="/skills">
-                <Button variant="ghost" size="sm" className="text-xs text-muted-foreground h-7">
-                  Manage <ChevronRight className="w-3 h-3 ml-1" />
-                </Button>
-              </Link>
-            </div>
-            <ResponsiveContainer width="100%" height={220}>
-              <RadarChart data={radarData}>
-                <PolarGrid stroke="currentColor" className="text-border" />
-                <PolarAngleAxis dataKey="skill" tick={{ fill: 'currentColor', fontSize: 11 }} className="text-muted-foreground" />
-                <Radar name="Skills" dataKey="value" fill="#6366f1" fillOpacity={0.25} stroke="#6366f1" strokeWidth={2} dot={{ fill: '#6366f1', r: 3 }} />
-              </RadarChart>
-            </ResponsiveContainer>
-          </div>
-
-          {/* AI Suggestions */}
-          <div className="bg-card border border-border rounded-2xl p-5">
-            <div className="flex items-center gap-2 mb-4">
-              <div className="p-1.5 rounded-lg bg-indigo-500/10">
-                <Cpu className="w-4 h-4 text-indigo-500" />
-              </div>
-              <h3 className="font-semibold">AI-Suggested Skills</h3>
-              <Badge className="bg-indigo-500/10 text-indigo-600 border-indigo-500/20 text-[10px]">3 new</Badge>
-            </div>
-            <div className="space-y-3 mb-4">
-              {suggestedSkills.map((s) => (
-                <div key={s.name} className="flex items-center gap-3 p-3 rounded-xl border border-border bg-muted/30">
-                  <div className="w-8 h-8 rounded-lg bg-indigo-500/10 flex items-center justify-center">
-                    <Zap className="w-4 h-4 text-indigo-500" />
-                  </div>
-                  <div className="flex-1">
-                    <div className="text-sm font-medium">{s.name}</div>
-                    <div className="text-xs text-muted-foreground">{s.source}</div>
-                  </div>
-                  <div className="text-right">
-                    <div className="text-sm font-semibold text-indigo-600">{s.confidence}%</div>
-                    <div className="text-xs text-muted-foreground">confidence</div>
-                  </div>
-                  <Button size="sm" variant="outline" className="h-7 text-xs ml-2">Add</Button>
-                </div>
-              ))}
-            </div>
-            <div className="pt-3 border-t border-border">
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <Brain className="w-4 h-4 text-indigo-500" />
-                <span>Skills auto-detected from task history & peer activity</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {/* Velocity chart */}
+        {/* AI Suggestions */}
         <div className="bg-card border border-border rounded-2xl p-5">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h3 className="font-semibold">Team Velocity</h3>
-              <p className="text-muted-foreground text-xs mt-0.5">Tasks completed vs planned per week</p>
+          <div className="flex items-center gap-2 mb-4">
+            <div className="p-1.5 rounded-lg bg-indigo-500/10">
+              <Cpu className="w-4 h-4 text-indigo-500" />
             </div>
-            <Badge className="bg-emerald-500/10 text-emerald-600 border-emerald-500/20 text-xs">+14% this month</Badge>
+            <h3 className="font-semibold">AI-Suggested Skills</h3>
+            <Badge className="bg-indigo-500/10 text-indigo-600 border-indigo-500/20 text-[10px]">3 new</Badge>
           </div>
-          <ResponsiveContainer width="100%" height={160}>
-            <AreaChart data={velocityData}>
-              <defs>
-                <linearGradient id="completedGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#6366f1" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="#6366f1" stopOpacity={0} />
-                </linearGradient>
-                <linearGradient id="plannedGrad" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="5%" stopColor="#e5e7eb" stopOpacity={0.3} />
-                  <stop offset="95%" stopColor="#e5e7eb" stopOpacity={0} />
-                </linearGradient>
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
-              <XAxis dataKey="week" tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} />
-              <YAxis tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} />
-              <Tooltip contentStyle={{ background: 'hsl(var(--card))', border: '1px solid hsl(var(--border))', borderRadius: 12, fontSize: 12 }} />
-              <Area type="monotone" dataKey="planned" stroke="#d1d5db" fill="url(#plannedGrad)" strokeWidth={1.5} name="Planned" />
-              <Area type="monotone" dataKey="completed" stroke="#6366f1" fill="url(#completedGrad)" strokeWidth={2} name="Completed" />
-            </AreaChart>
-          </ResponsiveContainer>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            {suggestedSkills.map((s) => (
+              <div key={s.name} className="flex items-center gap-3 p-3 rounded-xl border border-border bg-muted/30">
+                <div className="w-8 h-8 rounded-lg bg-indigo-500/10 flex items-center justify-center">
+                  <Zap className="w-4 h-4 text-indigo-500" />
+                </div>
+                <div className="flex-1">
+                  <div className="text-sm font-medium">{s.name}</div>
+                  <div className="text-xs text-muted-foreground">{s.source}</div>
+                </div>
+                <div className="text-right">
+                  <div className="text-sm font-semibold text-indigo-600">{s.confidence}%</div>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="pt-3 border-t border-border mt-3">
+            <div className="flex items-center gap-2 text-sm text-muted-foreground">
+              <Brain className="w-4 h-4 text-indigo-500" />
+              <span>Skills auto-detected from task history & peer activity</span>
+            </div>
+          </div>
         </div>
       </div>
     </div>
