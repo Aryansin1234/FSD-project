@@ -19,17 +19,21 @@
    - [8.2 Task Lifecycle](#82-task-lifecycle)
    - [8.3 Effort Logging & Timesheets](#83-effort-logging--timesheets)
    - [8.4 Skills Management](#84-skills-management)
-   - [8.5 Projects & Team Optimizer](#85-projects--team-optimizer)
+   - [8.5 Projects](#85-projects)
    - [8.6 Analytics & Reporting](#86-analytics--reporting)
    - [8.7 Notifications & Audit Trail](#87-notifications--audit-trail)
    - [8.8 Career Path](#88-career-path)
+   - [8.9 Team Page](#89-team-page)
+   - [8.10 Admin Panel](#810-admin-panel)
+   - [8.11 Approvals Page](#811-approvals-page)
 9. [Demo Simulation System](#9-demo-simulation-system)
-10. [File Structure](#10-file-structure)
-11. [Environment Setup](#11-environment-setup)
-12. [Running the Application](#12-running-the-application)
-13. [Demo Credentials](#13-demo-credentials)
-14. [Craft Analyser Compliance](#14-craft-analyser-compliance)
-15. [Development History](#15-development-history)
+10. [UI Components](#10-ui-components)
+11. [File Structure](#11-file-structure)
+12. [Environment Setup](#12-environment-setup)
+13. [Running the Application](#13-running-the-application)
+14. [Demo Credentials](#14-demo-credentials)
+15. [Craft Analyser Compliance](#15-craft-analyser-compliance)
+16. [Development History](#16-development-history)
 
 ---
 
@@ -44,8 +48,8 @@ The application fully implements the **Craft Analyser (CA)** standard — a work
 | Role | Key Responsibilities |
 |------|---------------------|
 | **Employee** | Register · log effort · view assigned tasks · submit weekly timesheets · manage skills · plan career |
-| **Manager** | Approve registrations · create & assign tasks · approve timesheets · manage team · view analytics |
-| **Admin** | Full system access — all manager capabilities plus audit logs and user management |
+| **Manager** | Approve registrations · create & assign tasks · approve timesheets · manage team · view analytics · review pending approvals |
+| **Admin** | Full system access — all manager capabilities plus audit logs, user management, and skills taxonomy |
 
 ---
 
@@ -77,13 +81,13 @@ The application fully implements the **Craft Analyser (CA)** standard — a work
 graph TD
     subgraph Browser["Browser"]
         AuthPages["Auth Pages\nlogin · register"]
-        DashPages["Dashboard Pages\n10 React client components"]
-        SimCtrl["SimulationController\nfloating demo widget"]
+        DashPages["Dashboard Pages\n12 React client components"]
+        SimCtrl["SimulationController\nfloating demo widget (collapsed by default)"]
     end
 
     subgraph NextJS["Next.js 16 — App Router"]
         Proxy["src/proxy.ts\nRoute Guard"]
-        APIRoutes["src/app/api/\n29 route handlers"]
+        APIRoutes["src/app/api/\n35+ route handlers"]
     end
 
     subgraph LibLayer["src/lib/"]
@@ -92,7 +96,7 @@ graph TD
         PrismaLib["prisma.ts\nDB client singleton"]
     end
 
-    PostgreSQL[("PostgreSQL\n11 tables")]
+    PostgreSQL[("PostgreSQL\n12 tables")]
     SMTP["📧 SMTP\n(or console fallback)"]
 
     AuthPages -->|"POST /api/auth/login"| APIRoutes
@@ -189,6 +193,12 @@ erDiagram
         date startDate
         date endDate
     }
+    PROJECT_MEMBER {
+        uuid id PK
+        uuid projectId FK
+        uuid userId FK
+        timestamp addedAt
+    }
     TASK {
         uuid id PK
         uuid projectId FK
@@ -252,13 +262,35 @@ erDiagram
     USER ||--o{ NOTIFICATION : "receives"
     USER ||--o{ PROJECT : "owns"
     USER ||--o{ AUDIT_LOG : "actor in"
+    USER ||--o{ PROJECT_MEMBER : "member via"
     SKILL ||--o{ USER_SKILL : "used in"
     SKILL ||--o{ TASK_REQUIRED_SKILL : "required by"
     USER_SKILL ||--o{ SKILL_ENDORSEMENT : "endorsed via"
     PROJECT ||--o{ TASK : "contains"
+    PROJECT ||--o{ PROJECT_MEMBER : "has members"
     TASK ||--o{ TASK_REQUIRED_SKILL : "requires"
     TASK ||--o{ EFFORT_LOG : "logged against"
 ```
+
+### `project_members` Table
+
+Explicit many-to-many join table between projects and users, introduced in migration `add_project_members`.
+
+```prisma
+model ProjectMember {
+  id        String   @id @default(uuid())
+  projectId String
+  userId    String
+  addedAt   DateTime @default(now())
+
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, userId])
+}
+```
+
+Cascades ensure that deleting a project removes its `ProjectMember` rows automatically.
 
 ### Enum Types
 
@@ -339,6 +371,49 @@ flowchart LR
 
 ## 6. User Roles & Access Control
 
+### Role-Based Sidebar Navigation
+
+Each role sees a distinct sidebar. Managers no longer have access to the full Admin Panel; they get a dedicated Approvals page instead.
+
+```mermaid
+graph TD
+    subgraph Employee["👤 Employee Sidebar"]
+        E1[Overview]
+        E2[Tasks]
+        E3[Effort Log]
+        E4[My Skills]
+        E5[Projects]
+        E6[Career Path]
+    end
+
+    subgraph Manager["👔 Manager Sidebar"]
+        M1[Overview]
+        M2[Tasks]
+        M3[Projects]
+        M4[Effort Log]
+        M5[Reports]
+        M6[Analytics]
+        M7[Team]
+        M8["— Administration —"]
+        M9["Approvals (live badge)"]
+    end
+
+    subgraph AdminExec["🛡 Admin / Executive Sidebar"]
+        A1[Overview]
+        A2[Tasks]
+        A3[Projects]
+        A4[Effort Log]
+        A5[Reports]
+        A6[Analytics]
+        A7[Team]
+        A8["— Administration —"]
+        A9["Approvals (live badge)"]
+        A10[Admin Panel]
+    end
+```
+
+### Page-Level Access Matrix
+
 ```mermaid
 graph LR
     subgraph Pages["Protected Pages"]
@@ -351,6 +426,7 @@ graph LR
         CA["/career"]
         RP["/reports"]
         TM["/team"]
+        AP["/approvals"]
         AD["/admin"]
     end
 
@@ -370,21 +446,23 @@ graph LR
     MGR -->|create + assign tasks| TK
     MGR -->|approve timesheets| EF
     MGR -->|view team skills| SK
-    MGR -->|create projects| PR
+    MGR -->|create + edit + delete projects| PR
     MGR -->|team analytics| AN
     MGR -->|task reports + CSV| RP
     MGR -->|search + deallocate| TM
-    MGR -->|approve/reject registrations| AD
+    MGR -->|approve/reject registrations| AP
 
     ADM -->|everything manager can do| AD
     ADM -->|audit log access| AD
+    ADM -->|user management| AD
+    ADM -->|skills taxonomy| AD
 ```
 
 ---
 
 ## 7. API Reference
 
-The application exposes **29 route handlers** across 7 resource groups.
+The application exposes **35+ route handlers** across 9 resource groups.
 
 ### 7.1 Authentication
 
@@ -398,10 +476,10 @@ The application exposes **29 route handlers** across 7 resource groups.
 **Login request/response:**
 ```json
 // POST /api/auth/login
-{ "email": "sarah.chen@skillforge.io", "password": "demo1234" }
+{ "email": "aryan.singh@skillforge.io", "password": "demo1234" }
 
 // 200 OK
-{ "id": "...", "firstName": "Sarah", "lastName": "Chen", "role": "employee" }
+{ "id": "...", "firstName": "Aryan", "lastName": "Singh", "role": "employee" }
 // 401 — wrong password
 // 403 — account pending approval
 ```
@@ -415,7 +493,7 @@ The application exposes **29 route handlers** across 7 resource groups.
   "firstName": "New",
   "lastName": "User",
   "role": "employee",
-  "managerId": "user-alex-001"
+  "managerId": "user-varun-001"
 }
 // 201 { "pending": true, "userId": "..." }
 ```
@@ -424,14 +502,14 @@ The application exposes **29 route handlers** across 7 resource groups.
 ```json
 {
   "id": "...",
-  "firstName": "Sarah",
-  "lastName": "Chen",
-  "email": "sarah.chen@skillforge.io",
+  "firstName": "Aryan",
+  "lastName": "Singh",
+  "email": "aryan.singh@skillforge.io",
   "role": "employee",
   "bio": "...",
-  "location": "San Francisco, CA",
+  "location": "Bengaluru, India",
   "department": { "name": "Engineering" },
-  "manager": { "id": "...", "firstName": "Alex", "lastName": "Rivera" },
+  "manager": { "id": "...", "firstName": "Varun", "lastName": "D" },
   "skills": [
     {
       "id": "...", "skillId": "skill-react", "skillName": "React",
@@ -454,10 +532,24 @@ The application exposes **29 route handlers** across 7 resource groups.
 | `GET` | `/api/users/managers` | Any | List all managers and admins |
 | `GET` | `/api/users/pending` | Manager+ | Inactive (unapproved) users |
 | `GET` | `/api/users/available` | Manager+ | Active users not yet on a team |
+| `PATCH` | `/api/users/[id]` | Admin | Edit user: `role`, `managerId`, `departmentId`, `isActive`, `firstName`, `lastName`. Writes audit log. |
 | `POST` | `/api/users/[id]/approve` | Manager+ | Activate user + audit log + notification |
 | `POST` | `/api/users/[id]/reject` | Manager+ | Delete pending user record |
 | `POST` | `/api/users/[id]/deallocate` | Manager+ | Set `managerId = null` |
 | `POST` | `/api/users/[id]/allocate` | Manager+ | Add user to manager's team |
+
+**PATCH `/api/users/[id]` request:**
+```json
+{
+  "role": "manager",
+  "managerId": "user-varun-001",
+  "departmentId": "dept-engineering",
+  "isActive": true,
+  "firstName": "Aryan",
+  "lastName": "Singh"
+}
+```
+All fields are optional — only provided fields are updated. The old and new values are written to `audit_logs`.
 
 ---
 
@@ -485,6 +577,17 @@ The application exposes **29 route handlers** across 7 resource groups.
 | `DELETE` | `/api/tasks/[id]` | Manager+ | Delete task |
 | `GET` | `/api/tasks/reports` | Any | Counts by status + overdue list |
 
+Task objects include a `createdBy` field:
+```json
+{
+  "id": "...",
+  "title": "Payment Gateway Integration",
+  "status": "in_progress",
+  "createdBy": { "id": "...", "firstName": "Varun", "lastName": "D" },
+  "assignedTo": { "id": "...", "firstName": "Arjun", "lastName": "Sharma" }
+}
+```
+
 **Task report response:**
 ```json
 {
@@ -505,6 +608,7 @@ The application exposes **29 route handlers** across 7 resource groups.
 | `GET` | `/api/effort/pending` | Manager+ | Submitted logs from direct reports |
 | `PATCH` | `/api/effort/[id]/approve` | Manager+ | Set to `approved` + email + audit log + notification |
 | `PATCH` | `/api/effort/[id]/reject` | Manager+ | Set to `rejected` |
+| `DELETE` | `/api/effort/[id]` | Owner | Delete a **draft** effort log entry (rejected if status ≠ draft) |
 
 **Log effort request:**
 ```json
@@ -522,10 +626,11 @@ The application exposes **29 route handlers** across 7 resource groups.
 
 | Method | Route | Auth | Description |
 |--------|-------|------|-------------|
-| `GET` | `/api/projects` | Any | All projects with computed health, team size, task counts |
-| `POST` | `/api/projects` | Manager+ | Create project; ownerId = session.userId |
+| `GET` | `/api/projects` | Any | All projects with computed health, team size, task counts, `members` array |
+| `POST` | `/api/projects` | Manager+ | Create project; ownerId = session.userId; accepts `memberIds: string[]` |
 | `GET` | `/api/projects/[id]` | Any | Single project with full task list |
-| `PATCH` | `/api/projects/[id]` | Manager+ | Update name, description, status, dates |
+| `PATCH` | `/api/projects/[id]` | Manager+ | Update name, description, status, dates; `memberIds: string[]` replaces team |
+| `DELETE` | `/api/projects/[id]` | Manager+ | Delete project (cascades to tasks + project_members) |
 
 **Project health computation:**
 
@@ -541,32 +646,77 @@ flowchart TD
     D -->|No| ON
 ```
 
+**POST/PATCH with members:**
+```json
+{
+  "name": "Platform Rewrite",
+  "status": "active",
+  "memberIds": ["user-arjun-001", "user-zara-001", "user-yuki-001"]
+}
+```
+The `memberIds` array **replaces** the entire project membership — existing members not in the list are removed.
+
 ---
 
-### 7.7 Skills, Analytics, Notifications & Audit
+### 7.7 Skills Taxonomy
 
 | Method | Route | Auth | Description |
 |--------|-------|------|-------------|
 | `GET` | `/api/skills` | Any | All active skills from taxonomy |
+| `POST` | `/api/skills` | Any | Create skill (name + category); deduplicates by name — returns existing if slug matches |
+| `PATCH` | `/api/skills/[id]` | Admin | Edit skill name, category, or `isActive` |
+| `DELETE` | `/api/skills/[id]` | Admin | Hard-delete skill; blocked if any `UserSkill` references it — deactivate instead |
+
+**POST body:**
+```json
+{ "name": "OpenTelemetry", "category": "tool" }
+```
+Returns `{ "id": "...", "name": "OpenTelemetry", ... }`. If a skill with the same slug already exists, the existing record is returned with status `200` (not `201`).
+
+---
+
+### 7.8 Departments
+
+| Method | Route | Auth | Description |
+|--------|-------|------|-------------|
+| `GET` | `/api/departments` | Any | List all departments (id, name, parentId) |
+
+---
+
+### 7.9 Analytics, Notifications & Audit
+
+| Method | Route | Auth | Description |
+|--------|-------|------|-------------|
 | `GET` | `/api/analytics` | Any | Workload · velocity · burnout trends · skill heatmap · KPIs |
-| `GET` | `/api/notifications` | Any | Current user's notifications; `?unread=true` |
-| `PATCH` | `/api/notifications` | Any | Mark read; `{ id }` or `{ all: true }` |
-| `GET` | `/api/audit` | Manager+ | Recent audit logs with actor; `?entityType=` `?limit=` |
+| `GET` | `/api/notifications` | Any | Current user's notifications (up to 20); `?unread=true` filter |
+| `PATCH` | `/api/notifications` | Any | Mark read: `{ id }` for one, `{ all: true }` for all |
+| `GET` | `/api/audit` | Manager+ | Recent audit logs; `?entityType=` `?action=` `?actorId=` `?dateFrom=YYYY-MM-DD` `?dateTo=YYYY-MM-DD` `?limit=` |
 | `GET` | `/api/simulate` | Any | Simulation status (nextIdx, total, log) |
 | `POST` | `/api/simulate` | Any | Fire next simulation event |
-| `DELETE` | `/api/simulate` | Any | Reset simulation + clean up all sim data |
+| `DELETE` | `/api/simulate` | Any | Reset simulation + clean up all sim-created data |
 
 **Analytics response shape:**
 ```json
 {
-  "workload":  [{ "name": "Sarah Chen", "hours": 38, "utilization": 95, "capacity": 40 }],
+  "workload":  [{ "name": "Aryan Singh", "hours": 38, "utilization": 95, "capacity": 40 }],
   "velocity":  [{ "week": "W39", "completed": 8, "planned": 10 }],
   "burnoutSnapshots": [{ "userId": "...", "name": "Marcus Johnson", "riskScore": 74, "riskBand": "high" }],
-  "burnoutTrend":    [{ "week": "W39", "sarah": 28, "marcus": 74, "priya": 15 }],
-  "skillHeatmap":    { "members": ["Sarah","Marcus",...], "skills": ["React","Node.js",...], "matrix": [[5,4,...]] },
+  "burnoutTrend":    [{ "week": "W39", "aryan": 28, "marcus": 74, "priya": 15 }],
+  "skillHeatmap":    { "members": ["Aryan","Marcus",...], "skills": ["React","Node.js",...], "matrix": [[5,4,...]] },
   "kpis":            { "effortCompliance": 87, "teamUtilization": 72, "matchAcceptance": 0, "timeToAssign": 0 }
 }
 ```
+
+**Audit log filters (all optional, combinable):**
+
+| Parameter | Example | Description |
+|-----------|---------|-------------|
+| `entityType` | `?entityType=task` | Filter by entity type |
+| `action` | `?action=effort.approved` | Filter by specific action string |
+| `actorId` | `?actorId=user-varun-001` | Filter by who performed the action |
+| `dateFrom` | `?dateFrom=2026-11-01` | Logs on or after this date |
+| `dateTo` | `?dateTo=2026-11-30` | Logs on or before this date |
+| `limit` | `?limit=50` | Max records (default 100) |
 
 ---
 
@@ -584,7 +734,7 @@ flowchart TD
     DB1 --> EM1[📧 Email sent to Manager]
     EM1 --> PEND([Pending Approval screen shown])
 
-    MGR([Manager opens Admin Panel]) --> TAB[Pending Approvals Tab]
+    MGR([Manager opens /approvals or Admin Panel]) --> TAB[Pending Approvals Tab]
     TAB --> DEC{Decision}
     DEC -->|Approve| ACT[isActive: true\nAudit log written\nNotification created]
     ACT --> EM2[📧 Approval email to Employee]
@@ -623,6 +773,8 @@ stateDiagram-v2
 
 Dragging a card between columns calls `PATCH /api/tasks/[id]` with `{ status: newStatus }`.
 
+**Task card footer** shows both **Created By** and **Assigned To** on every card, and list view has separate columns for each. The `createdBy` field is included in all task API responses.
+
 ---
 
 ### 8.3 Effort Logging & Timesheets
@@ -631,7 +783,8 @@ Dragging a card between columns calls `PATCH /api/tasks/[id]` with `{ status: ne
 stateDiagram-v2
     direction LR
     [*] --> draft : Employee logs hours\n(POST /api/effort)
-    draft --> draft : Employee edits hours\n(upsert on userId+taskId+date)
+    draft --> draft : Employee edits hours in grid\n(click cell → edit modal)
+    draft --> [*] : Employee deletes entry\n(DELETE /api/effort/[id])
     draft --> submitted : Submit Week button\n(POST /api/effort/submit-week)
     submitted --> approved : Manager approves\n(PATCH /api/effort/[id]/approve)\nEmail + Notification + Audit
     submitted --> rejected : Manager rejects\n(PATCH /api/effort/[id]/reject)
@@ -643,6 +796,17 @@ stateDiagram-v2
 
 **Weekly grid structure:** Effort is grouped into a Monday–Sunday grid. Each cell represents (task × day). Hours are upserted, so re-submitting the same day/task updates the existing record.
 
+**Editing draft entries:** Clicking any draft cell in the grid opens an edit modal where the employee can update hours or notes. The same modal has a **Delete** button that calls `DELETE /api/effort/[id]`. Only `draft` status entries can be edited or deleted.
+
+**Submit Week validation:** The Submit Week button checks the state of the current week before proceeding:
+
+| Scenario | Result |
+|----------|--------|
+| No effort logs at all | "Nothing to Submit" modal — cannot proceed |
+| All entries already submitted/approved | "Already Submitted" modal — cannot proceed |
+| Mix of draft + submitted | Proceeds normally (submits only the drafts) |
+| Has draft entries | Proceeds normally |
+
 ---
 
 ### 8.4 Skills Management
@@ -650,7 +814,7 @@ stateDiagram-v2
 ```mermaid
 flowchart LR
     subgraph Sources["Skill Sources"]
-        SELF["self\n(user adds manually)"]
+        SELF["self\n(user adds via combobox)"]
         MGR["manager\n(assigned by manager)"]
         AI["ai_inferred\n(detected from task tags)"]
         CERT["certification\n(formal qualification)"]
@@ -663,15 +827,29 @@ flowchart LR
 
     subgraph UI["Skills Page"]
         RADAR["Skill Radar Chart"]
-        LIST["Skill List with\nproficiency bars"]
-        ADD["Add Skill\n(inline form)"]
-        UPDATE["Click proficiency level\n→ PATCH immediately"]
+        LIST["Skill list with\nproficiency bars"]
+        COMBO["Add Skill combobox\n(search existing OR create new)"]
+        UPDATE["Click proficiency level\n→ PATCH immediately (optimistic)"]
+        REMOVE["Remove → confirmation modal\n→ DELETE (optimistic)"]
     end
 
     SELF -->|POST /api/users/skills| DB
     DB -->|GET /api/users/skills| UI
     UPDATE -->|PATCH /api/users/skills/[id]| DB
+    REMOVE -->|DELETE /api/users/skills/[id]| DB
 ```
+
+**Add Skill combobox:** The Add Skill form is a searchable combobox. As the user types:
+- Existing matching skills appear in the dropdown.
+- If the typed name does not match any existing skill, an **"Add '[name]' as new skill"** option appears at the bottom.
+- Selecting that option calls `POST /api/skills` to create the skill in the taxonomy, then immediately adds it to the user's profile.
+- A category picker is shown only when creating a new skill.
+
+**Optimistic updates:** Proficiency changes and skill removals are reflected in the UI immediately, before the API call completes. If the call fails, the UI reverts to the previous state.
+
+**Remove confirmation:** Removing a skill triggers a proper in-app modal dialog (not `window.confirm()`). The user must confirm before the DELETE is sent.
+
+**`POST /api/skills` access:** Any authenticated user can create skills in the taxonomy (not admin-only). The endpoint deduplicates by name slug.
 
 **Proficiency scale:**
 
@@ -685,9 +863,27 @@ flowchart LR
 
 ---
 
-### 8.5 Projects & Team Optimizer
+### 8.5 Projects
 
-The Projects page shows real-time computed health for each project:
+The Projects page shows real-time computed health for each project.
+
+**Layout:** Full-width 3-column grid (the AI Team Optimizer sidebar panel has been removed).
+
+**Filter tabs:** All · Active · Planning · At Risk · Completed
+
+**Project cards show:**
+- Project name, description, status badge, health indicator
+- Stacked member avatars (from `project_members`)
+- Task counts and progress bar
+- **Edit** and **Delete** buttons (manager/owner only)
+
+**Member management in create/edit dialog:**
+- Search users by name — results appear as a dropdown
+- Select a user to add them as a chip
+- Remove chips with ×
+- On save, the full `memberIds` array is sent to the API
+
+**Health status:**
 
 | Health | Condition |
 |--------|-----------|
@@ -695,9 +891,7 @@ The Projects page shows real-time computed health for each project:
 | `at_risk` | Actual progress < expected progress − 15% |
 | `delayed` | Past `endDate` and not completed |
 
-The **AI Team Optimizer** (UI demo feature) suggests team compositions based on skill coverage, workload balance, and collaboration history. It is a client-side simulation with no backend dependency.
-
-**New Project dialog** is available to managers/admins from the Projects page and calls `POST /api/projects`.
+**Delete project:** Available from the project card (manager only). Calls `DELETE /api/projects/[id]`, which cascades to tasks and `project_members`.
 
 ---
 
@@ -766,6 +960,7 @@ Every significant action writes to `audit_logs`:
 | Action | Written By |
 |--------|-----------|
 | `user.approved` | `POST /api/users/[id]/approve` |
+| `user.edited` | `PATCH /api/users/[id]` |
 | `effort.approved` | `PATCH /api/effort/[id]/approve` |
 | `effort.submitted` | Simulation (also written by manual submit) |
 | `task.assigned` | Simulation |
@@ -773,25 +968,122 @@ Every significant action writes to `audit_logs`:
 | `user.created` | Seed data |
 | `skill.added` | Seed data |
 
-Viewable in Admin → Audit Logs tab (manager/admin only), filtered by entity type.
+Viewable in Admin → Audit Logs tab (admin only), with filters for entity type, action, actor, and date range.
 
 ---
 
 ### 8.8 Career Path
 
-The Career Path page (`/career`) uses real user data from `/api/auth/me`:
+The Career Path page (`/career`) uses real user data from `/api/auth/me` and stores state in `localStorage`.
 
 - **Current Position banner** — real role, department, skill count, computed skill score
 - **Skill Gap Radar** — real proficiency levels vs role requirements
 - **Skills Assessment** — gaps computed dynamically: `met = userProficiency >= required`
-- **AI-Suggested Paths** — two curated target roles (static; no ML backend)
-- **Learning Timeline** — 8-week roadmap (AI-generated label; static content)
+- **Target Role selection** — persists in `localStorage` so the page reopens at the last selected role
+- **Match score** — computed dynamically from real user skills vs role requirements (not hardcoded)
+- **Milestone tracking** — click any learning milestone to mark it done/undone; state persists in `localStorage`
+- **Data transparency banner** — explains which data comes from the DB (real skills, role) vs curated (role requirements, learning paths)
+
+> **AI references removed:** The "AI Recommendations" panel, "AI Generated" badge, and "AI-Suggested Career Paths" label have been removed. The page is now framed as curated guidance with dynamic skill-match scoring.
+
+---
+
+### 8.9 Team Page
+
+The Team page has been redesigned with two view modes and richer member cards.
+
+#### View Modes
+
+| Mode | Description |
+|------|-------------|
+| **Grid** | Rich member cards — coloured avatar, role badge, task count (colour-coded by load), skill count, burnout gauge bar, top skills |
+| **List** | Compact table — name, role, department, task count, burnout band, actions |
+
+Toggle between modes with the view switcher in the top-right of the page.
+
+#### Filters
+
+- **Search** — filter by member name
+- **Risk** — All · At Risk (high or critical burnout band only)
+- **Role** — All · Employee · Manager
+
+#### Burnout Alert Banner
+
+When any team member is at `high` or `critical` burnout risk, a banner appears at the top of the page listing the at-risk members with a mini gauge for each.
+
+#### Add Member Dialog
+
+Improved styling on the Add Member dialog. Searches users via `/api/users/available` and adds them to the manager's team via `POST /api/users/[id]/allocate`.
+
+---
+
+### 8.10 Admin Panel
+
+The Admin Panel (`/admin`) is accessible to `admin` and `executive` roles only. It has **5 fully functional tabs**:
+
+#### Users Tab
+
+| Feature | Details |
+|---------|---------|
+| View all users | Active and inactive users listed in a searchable table |
+| Search | Filter by name or email |
+| Edit user | Opens a modal to change role, manager, department, name, and active status. Calls `PATCH /api/users/[id]`. Writes audit log. |
+| CSV export | Downloads the current filtered user list as CSV |
+
+#### Pending Approvals Tab
+
+| Feature | Details |
+|---------|---------|
+| List pending | Shows all `isActive: false` users with registration date and selected manager |
+| Approve | Confirmation modal → `POST /api/users/[id]/approve` → activates user, sends email, writes audit log |
+| Reject | Confirmation modal → `POST /api/users/[id]/reject` → permanently deletes the pending record |
+
+#### Skills Taxonomy Tab *(new)*
+
+| Feature | Details |
+|---------|---------|
+| View all skills | Table shows all skills including inactive ones, with category and status |
+| Add new skill | Name + category picker → `POST /api/skills` |
+| Inline edit | Edit skill name or category in-place → `PATCH /api/skills/[id]` |
+| Toggle active/inactive | Switch → `PATCH /api/skills/[id] { isActive: false/true }` |
+
+#### Audit Logs Tab
+
+| Feature | Details |
+|---------|---------|
+| View logs | Paginated audit log with actor, action, entity, timestamp |
+| Date range filter | `dateFrom` and `dateTo` date pickers |
+| Action filter | Dropdown of distinct action values |
+| Entity filter | Filter by entity type (user, task, effort, etc.) |
+| CSV export | Downloads filtered log as CSV |
+
+#### Settings Tab
+
+Informational display of system configuration values (read-only). Shows active environment settings relevant to the deployment.
+
+---
+
+### 8.11 Approvals Page
+
+**Route:** `/approvals` — accessible to `manager`, `admin`, and `executive` roles.
+
+A lightweight pending-approvals page designed for managers who do not have access to the full Admin Panel. Provides the same approve/reject functionality as the Admin → Pending Approvals tab:
+
+- Lists all pending (unapproved) user registrations
+- Approve button → confirmation modal → `POST /api/users/[id]/approve`
+- Reject button → confirmation modal → `POST /api/users/[id]/reject`
+- Live badge in the sidebar showing the count of pending approvals (fetched from `/api/users/pending`)
+- Auto-refreshes when the simulation fires approval events (via `useSimRefresh`)
 
 ---
 
 ## 9. Demo Simulation System
 
 The simulation provides a scripted 25-event sequence that writes real data to the database, allowing stakeholders to see the platform in action without manual data entry.
+
+### SimulationController
+
+The floating `SimulationController` widget **starts collapsed** (a minimised pill) by default. Click the pill to expand the full control panel. This keeps the demo UI clean until the presenter is ready.
 
 ### Architecture
 
@@ -833,9 +1125,9 @@ timeline
         Event 1  : Zara Khan registered (London, UK)
         Event 2  : Yuki Tanaka registered (Tokyo, Japan)
     section Approvals
-        Event 3  : Alex Rivera approves Arjun Sharma
-        Event 4  : Alex Rivera approves Zara Khan
-        Event 7  : Alex Rivera approves Yuki Tanaka
+        Event 3  : Varun D approves Arjun Sharma
+        Event 4  : Varun D approves Zara Khan
+        Event 7  : Varun D approves Yuki Tanaka
     section Task Assignment
         Event 5  : Payment Gateway Integration → Arjun
         Event 8  : API Rate Limiting Module → Zara
@@ -844,7 +1136,7 @@ timeline
         Event 6  : Arjun logs 7h on Payment Gateway
         Event 10 : Zara logs 5h on API Rate Limiting
         Event 11 : Arjun submits week (draft → submitted)
-        Event 13 : Alex approves Arjun's timesheet
+        Event 13 : Varun approves Arjun's timesheet
     section More Hires
         Event 9  : Ahmed Hassan registered (Cairo, Egypt)
         Event 14 : Admin approves Ahmed Hassan
@@ -893,22 +1185,73 @@ export function useSimRefresh(callback: () => void) {
 }
 ```
 
-Pages with live updates: **Overview**, **Tasks** (Kanban), **Team**, **Admin** (pending approvals + user list).
+Pages with live updates: **Overview**, **Tasks** (Kanban), **Team**, **Admin** (pending approvals + user list), **Approvals**.
 
 ---
 
-## 10. File Structure
+## 10. UI Components
+
+### AppSelect
+
+**File:** `src/components/ui/app-select.tsx`
+
+A custom dropdown component that replaces all native `<select>` elements throughout the application.
+
+**Features:**
+- Keyboard navigable (arrow keys, Enter, Escape)
+- Theme-aware (light/dark mode)
+- Checkmark on the currently selected item
+- Consistent styling with the rest of the shadcn/ui component set
+- Accessible — proper ARIA roles
+
+**Usage:**
+```tsx
+<AppSelect
+  value={selectedRole}
+  onChange={setSelectedRole}
+  options={[
+    { value: 'employee', label: 'Employee' },
+    { value: 'manager', label: 'Manager' },
+    { value: 'admin', label: 'Admin' },
+  ]}
+  placeholder="Select a role"
+/>
+```
+
+### Confirmation Modals
+
+All destructive actions use proper in-app modal dialogs — no `window.confirm()` calls anywhere in the codebase. This applies to:
+
+| Action | Modal trigger |
+|--------|--------------|
+| Remove skill from profile | Skill list → Remove button |
+| Delete draft effort entry | Effort grid cell edit modal → Delete button |
+| Approve/reject user registration | Approvals page and Admin → Pending tab |
+| Delete project | Project card → Delete button |
+| Edit user (admin) | Admin → Users tab → Edit button |
+
+### useSimRefresh Hook
+
+**File:** `src/hooks/useSimRefresh.ts`
+
+Lightweight hook that listens for the `skillforge:sim` custom DOM event (dispatched by `SimulationController` after each event fires) and calls the provided callback, triggering a data refetch. See [Section 9](#9-demo-simulation-system) for the full implementation.
+
+---
+
+## 11. File Structure
 
 ```
 skillforge/
 ├── prisma/
-│   ├── schema.prisma              11-model schema with enums
-│   ├── seed.ts                    Idempotent seed (6 demo users, skills, tasks, projects)
-│   └── migrations/                SQL migration files
+│   ├── schema.prisma              12-model schema with enums (ProjectMember added)
+│   ├── seed.ts                    Idempotent seed (Aryan Singh, Varun D, + others)
+│   └── migrations/
+│       ├── ...                    Earlier migration files
+│       └── add_project_members/   Adds project_members table
 │
 ├── src/
 │   ├── proxy.ts                   Next.js 16 route guard (replaces middleware.ts)
-│   ├── types/index.ts             Shared TypeScript interfaces
+│   ├── types/index.ts             Shared TypeScript interfaces (Task includes createdBy)
 │   ├── hooks/
 │   │   └── useSimRefresh.ts       Simulation refresh hook
 │   │
@@ -920,11 +1263,13 @@ skillforge/
 │   │   └── mock-data.ts           Legacy mock data (analytics/career fallback only)
 │   │
 │   ├── components/
-│   │   ├── SimulationController.tsx   Floating demo simulation widget
+│   │   ├── SimulationController.tsx   Floating demo widget (collapsed pill by default)
 │   │   ├── layout/
-│   │   │   ├── Sidebar.tsx            Nav + real user from /api/auth/me + logout
+│   │   │   ├── Sidebar.tsx            Role-based nav; Approvals badge; Admin Panel for admin/exec only
 │   │   │   └── Topbar.tsx             Search + live notifications + dark mode
-│   │   └── ui/                        shadcn/ui components (button, badge, etc.)
+│   │   └── ui/
+│   │       ├── app-select.tsx         Custom dropdown (replaces native <select>)
+│   │       └── ...                    shadcn/ui components (button, badge, dialog, etc.)
 │   │
 │   └── app/
 │       ├── layout.tsx                 Root layout
@@ -937,15 +1282,16 @@ skillforge/
 │       ├── (dashboard)/
 │       │   ├── layout.tsx             Sidebar + SimulationController mount
 │       │   ├── overview/page.tsx      Stats cards · recent tasks · effort chart
-│       │   ├── tasks/page.tsx         Kanban board · DnD · New Task dialog
-│       │   ├── effort/page.tsx        Weekly grid · Quick Log · Submit Week · approvals
-│       │   ├── team/page.tsx          Team cards · burnout bands · search · de-allocate
-│       │   ├── admin/page.tsx         User management · pending approvals · audit logs
+│       │   ├── tasks/page.tsx         Kanban board · DnD · New Task dialog · createdBy + assignedTo on cards
+│       │   ├── effort/page.tsx        Weekly grid · edit/delete drafts · Submit Week validation · approvals
+│       │   ├── team/page.tsx          Grid/list toggle · burnout alert banner · role + risk filters · member cards
+│       │   ├── admin/page.tsx         5 tabs: Users · Pending · Skills Taxonomy · Audit Logs · Settings
+│       │   ├── approvals/page.tsx     Manager-facing pending approvals (no full admin access needed)
 │       │   ├── reports/page.tsx       4-tab reports · CSV export
-│       │   ├── projects/page.tsx      Project cards · health · New Project dialog
-│       │   ├── skills/page.tsx        Skill radar · list · add/update · AI suggestions
+│       │   ├── projects/page.tsx      Full-width grid · filter tabs · member chips · edit + delete
+│       │   ├── skills/page.tsx        Skill radar · combobox add · optimistic updates · remove modal
 │       │   ├── analytics/page.tsx     Workload · velocity · burnout · heatmap
-│       │   └── career/page.tsx        Career paths · gap analysis · learning timeline
+│       │   └── career/page.tsx        Dynamic match score · localStorage persistence · milestone tracking
 │       │
 │       └── api/
 │           ├── auth/
@@ -961,6 +1307,7 @@ skillforge/
 │           │   ├── skills/route.ts
 │           │   ├── skills/[id]/route.ts
 │           │   └── [id]/
+│           │       ├── route.ts           PATCH — edit user (admin)
 │           │       ├── approve/route.ts
 │           │       ├── reject/route.ts
 │           │       ├── deallocate/route.ts
@@ -974,15 +1321,19 @@ skillforge/
 │           │   ├── submit-week/route.ts
 │           │   ├── pending/route.ts
 │           │   └── [id]/
+│           │       ├── route.ts           DELETE — delete draft entry
 │           │       ├── approve/route.ts
 │           │       └── reject/route.ts
 │           ├── projects/
-│           │   ├── route.ts
-│           │   └── [id]/route.ts
-│           ├── skills/route.ts
+│           │   ├── route.ts               GET members array; POST accepts memberIds
+│           │   └── [id]/route.ts          PATCH memberIds; DELETE (cascade)
+│           ├── skills/
+│           │   ├── route.ts               GET + POST (any authed user; deduplicates)
+│           │   └── [id]/route.ts          PATCH + DELETE (admin only)
+│           ├── departments/route.ts        GET all departments
 │           ├── analytics/route.ts
 │           ├── notifications/route.ts
-│           ├── audit/route.ts
+│           ├── audit/route.ts             Extended filters: dateFrom, dateTo, action, actorId
 │           └── simulate/route.ts
 │
 ├── .env                           DATABASE_URL, SESSION_SECRET, EMAIL_*
@@ -996,7 +1347,7 @@ skillforge/
 
 ---
 
-## 11. Environment Setup
+## 12. Environment Setup
 
 ### `.env` file
 
@@ -1046,7 +1397,7 @@ npx prisma db seed
 
 ---
 
-## 12. Running the Application
+## 13. Running the Application
 
 ```bash
 # Install dependencies
@@ -1074,18 +1425,18 @@ The root page (`/`) redirects to `/overview`. Unauthenticated requests to any `/
 
 ---
 
-## 13. Demo Credentials
+## 14. Demo Credentials
 
 ### Pre-seeded Accounts (password: `demo1234`)
 
-| Email | Role | Access |
-|-------|------|--------|
-| `admin@skillforge.io` | Admin | Full system access |
-| `alex.rivera@skillforge.io` | Manager | Approve registrations · manage team · approve timesheets |
-| `sarah.chen@skillforge.io` | Employee | Log effort · view tasks · manage skills |
-| `marcus.johnson@skillforge.io` | Employee | Log effort · view tasks (high burnout risk in seed data) |
-| `priya.patel@skillforge.io` | Employee | Log effort · view tasks |
-| `david.kim@skillforge.io` | Employee | Log effort · view tasks |
+| Email | Name | Role | Location | Access |
+|-------|------|------|----------|--------|
+| `admin@skillforge.io` | Admin | Admin | — | Full system access |
+| `varun.d@skillforge.io` | Varun D | Manager | Mumbai, India 🇮🇳 | Approve registrations · manage team · approve timesheets |
+| `aryan.singh@skillforge.io` | Aryan Singh | Employee | Bengaluru, India 🇮🇳 | Log effort · view tasks · manage skills |
+| `marcus.johnson@skillforge.io` | Marcus Johnson | Employee | — | Log effort · view tasks (high burnout risk in seed data) |
+| `priya.patel@skillforge.io` | Priya Patel | Employee | — | Log effort · view tasks |
+| `david.kim@skillforge.io` | David Kim | Employee | — | Log effort · view tasks |
 
 ### Simulation Users (available after running simulation events)
 
@@ -1104,7 +1455,7 @@ The root page (`/`) redirects to `/overview`. Unauthenticated requests to any `/
 
 ---
 
-## 14. Craft Analyser Compliance
+## 15. Craft Analyser Compliance
 
 The Craft Analyser (CA) is the workforce task management specification this application is built against. All 23 requirements are fully implemented.
 
@@ -1114,7 +1465,7 @@ The Craft Analyser (CA) is the workforce task management specification this appl
 | 2 | Registration with manager selection | 3-step form · Step 3 fetches `/api/users/managers` | ✅ |
 | 3 | Account pending approval after registration | `isActive: false` on register · "Pending Approval" screen | ✅ |
 | 4 | Manager notified on new registration | `registrationPendingEmail` via nodemailer | ✅ |
-| 5 | Manager approves/rejects new employees | Admin → Pending Approvals tab · Approve/Reject buttons | ✅ |
+| 5 | Manager approves/rejects new employees | `/approvals` page + Admin → Pending Approvals tab | ✅ |
 | 6 | Employee notified on approval | `registrationApprovedEmail` + in-app notification | ✅ |
 | 7 | Task definition & allocation | Manager creates via New Task dialog · assigns to employee | ✅ |
 | 8 | Employee notified on task assignment | `taskAssignedEmail` + in-app notification | ✅ |
@@ -1142,16 +1493,20 @@ The Craft Analyser (CA) is the workforce task management specification this appl
 |---------|-------|
 | Skills taxonomy + user skill profiling | `/skills` · `/api/users/skills` |
 | Skill endorsements | `skill_endorsements` table |
-| Career path planning with gap analysis | `/career` |
-| Project management with health scoring | `/projects` · `/api/projects` |
+| Skills taxonomy management (admin) | Admin → Skills Taxonomy tab · `/api/skills` |
+| Career path planning with dynamic gap analysis | `/career` · `localStorage` persistence |
+| Project management with health scoring + member management | `/projects` · `/api/projects` · `project_members` table |
 | Real-time analytics (workload, velocity, burnout trends, skill heatmap) | `/analytics` · `/api/analytics` |
 | In-app notification system | Topbar bell · `/api/notifications` |
-| Audit trail for key actions | Admin → Audit Logs · `/api/audit` |
-| Demo simulation system (25 events, speed controls) | `SimulationController` · `/api/simulate` |
+| Audit trail with multi-filter support | Admin → Audit Logs · `/api/audit` |
+| Demo simulation system (25 events, speed controls, collapsed by default) | `SimulationController` · `/api/simulate` |
+| Manager approvals page (no full admin required) | `/approvals` |
+| User management by admin (edit role/dept/manager) | Admin → Users tab · `PATCH /api/users/[id]` |
+| `AppSelect` custom dropdown component | `src/components/ui/app-select.tsx` |
 
 ---
 
-## 15. Development History
+## 16. Development History
 
 ### Phase 1 — Analysis
 - Reviewed original codebase: pure UI prototype, all pages imported from `mock-data.ts`
@@ -1188,6 +1543,70 @@ The Craft Analyser (CA) is the workforce task management specification this appl
 - `SimulationController` floating widget with 5 speed levels (Pause → Turbo)
 - `useSimRefresh` hook auto-refreshes subscribed pages on each event
 - Reset cleans up all simulation-created data (FK-safe cascade delete)
+
+### Phase 7 — Polish, UX Improvements & New Features
+
+#### Identity & Demo
+- Demo accounts updated: **Aryan Singh** (employee, Bengaluru 🇮🇳) replaces Sarah Chen; **Varun D** (manager, Mumbai 🇮🇳) replaces Alex Rivera
+- `SimulationController` starts **collapsed** (minimised pill) by default
+
+#### Database
+- New `project_members` table with `@@unique([projectId, userId])` — explicit project membership replacing implicit ownership model
+- Prisma migration: `add_project_members`
+
+#### New API Routes
+- `PATCH /api/users/[id]` — admin user editing with audit trail
+- `POST /api/skills` — open to all authenticated users (was admin-only); deduplicates by name
+- `PATCH /api/skills/[id]`, `DELETE /api/skills/[id]` — admin skill management
+- `GET /api/departments` — list all departments
+- `DELETE /api/effort/[id]` — delete draft effort entries
+- Extended `GET /api/audit` with `dateFrom`, `dateTo`, `action`, `actorId` filters
+- `PATCH /api/projects/[id]` with `memberIds` support; `DELETE /api/projects/[id]`
+- `POST /api/projects` with `memberIds` support; `GET /api/projects` returns `members` array
+
+#### New Pages
+- `/approvals` — manager-facing pending approvals without requiring full admin access
+
+#### Admin Panel
+- Completed **Skills Taxonomy tab** (was stub): view all skills, add new, inline edit, toggle active/inactive
+- **Users tab**: edit user modal, CSV export
+- **Audit Logs tab**: extended with date range, action, and actor filters + CSV export
+
+#### Team Page Redesign
+- Two view modes: Grid (rich cards) + List (compact table)
+- Burnout alert banner when any member is at high/critical risk
+- Filters: Search + Risk + Role
+
+#### Tasks Page
+- Both **Created By** and **Assigned To** shown on every task card and in list view
+
+#### Skills Page
+- Add Skill form replaced with searchable **combobox** — search existing or create new
+- **Optimistic updates** for proficiency changes and removals
+- **Remove confirmation modal** (no `window.confirm()`)
+
+#### Effort Log Page
+- **Edit draft entries** via click-to-edit in the grid
+- **Delete draft entries** from the edit modal
+- **Submit Week validation** — guards against submitting empty or already-submitted weeks
+
+#### Career Path Page
+- Removed AI Recommendations panel and all "AI Generated" / "AI-Suggested" labels
+- Match score now **dynamically computed** from real user skills vs role requirements
+- Target role selection and milestone completion persist in `localStorage`
+- Data transparency banner added
+
+#### Projects Page
+- Removed AI Team Optimizer sidebar
+- Full-width 3-column grid layout
+- Member management via searchable chip picker in create/edit dialog
+- Project cards show stacked member avatars
+- Filter tabs: All · Active · Planning · At Risk · Completed
+- Edit + Delete per project card
+
+#### UI Components
+- `AppSelect` (`src/components/ui/app-select.tsx`) — custom keyboard-navigable dropdown
+- All destructive actions use proper in-app confirmation modals
 
 ### Key Bug Fixes
 - Prisma `Decimal` → JSON string: `hours` returned as `"4"` not `4`, causing `.toFixed()` errors — fixed with `Number()` parsing in effort and overview pages

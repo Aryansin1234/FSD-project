@@ -12,6 +12,7 @@ const jakarta = Plus_Jakarta_Sans({
 export const metadata: Metadata = {
   title: "SkillForge — Workforce Skills Management",
   description: "Manage employees, track tasks, capture effort and monitor team health in one platform.",
+  icons: { icon: "/favicon.svg" },
 };
 
 export default function RootLayout({

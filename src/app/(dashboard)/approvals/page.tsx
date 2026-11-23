@@ -62,9 +62,10 @@ export default function ApprovalsPage() {
   };
 
   return (
-    <div>
-      <Topbar title="Approvals" />
-      <div className="p-6 space-y-6">
+    <>
+      <div>
+        <Topbar title="Approvals" />
+        <div className="p-6 space-y-6">
 
         {/* Header summary */}
         <div className="flex items-center gap-3">
@@ -184,6 +185,7 @@ export default function ApprovalsPage() {
           </div>
         )}
       </div>
+    </div>
 
       {confirmApprove && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
@@ -250,6 +252,6 @@ export default function ApprovalsPage() {
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }
