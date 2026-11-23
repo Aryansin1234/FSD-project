@@ -21,5 +21,25 @@ export async function POST(
 
   await sendEmail(registrationApprovedEmail(user.firstName, user.email))
 
+  await prisma.auditLog.create({
+    data: {
+      actorId: session.userId,
+      action: 'user.approved',
+      entityType: 'User',
+      entityId: id,
+      newValues: { isActive: true },
+    },
+  })
+
+  await prisma.notification.create({
+    data: {
+      userId: id,
+      type: 'task_assigned',
+      title: 'Account Approved',
+      message: 'Your registration has been approved. You can now log in.',
+      href: '/overview',
+    },
+  })
+
   return NextResponse.json({ ok: true, userId: user.id })
 }

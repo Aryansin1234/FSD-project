@@ -8,15 +8,17 @@ export async function GET(request: Request) {
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
 
   const { searchParams } = new URL(request.url)
-  const status = searchParams.get('status')
+  const status    = searchParams.get('status')
   const assignedTo = searchParams.get('assignedTo')
-  const projectId = searchParams.get('projectId')
+  const projectId  = searchParams.get('projectId')
+  const createdBy  = searchParams.get('createdBy')
 
   const tasks = await prisma.task.findMany({
     where: {
-      ...(status ? { status: status as never } : {}),
-      ...(assignedTo ? { assignedToId: assignedTo } : {}),
-      ...(projectId ? { projectId } : {}),
+      ...(status     ? { status: status as never }       : {}),
+      ...(assignedTo ? { assignedToId: assignedTo }      : {}),
+      ...(createdBy  ? { createdById:  createdBy  }      : {}),
+      ...(projectId  ? { projectId }                     : {}),
     },
     include: {
       project: { select: { id: true, name: true } },

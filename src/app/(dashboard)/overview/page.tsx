@@ -1,9 +1,10 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
+import { useSimRefresh } from '@/hooks/useSimRefresh';
 import {
-  CheckSquare, Clock, Zap, TrendingUp, Brain, AlertTriangle,
-  CheckCircle2, Circle, ArrowUpRight, Cpu, ChevronRight, Plus
+  CheckSquare, Clock, Zap, TrendingUp, AlertTriangle,
+  CheckCircle2, Circle, ArrowUpRight, ChevronRight, Plus
 } from 'lucide-react';
 import {
   AreaChart, Area, XAxis, YAxis, Tooltip, CartesianGrid, ResponsiveContainer
@@ -94,6 +95,7 @@ export default function OverviewPage() {
   }, []);
 
   useEffect(() => { fetchData(); }, [fetchData]);
+  useSimRefresh(fetchData);
 
   const totalHours = effortLogs.reduce((sum, l) => sum + l.hours, 0);
 
@@ -108,12 +110,6 @@ export default function OverviewPage() {
 
   const burnout = currentUser?.burnoutSnapshots?.[0];
   const skillCount = currentUser?.skills?.length ?? 0;
-
-  const suggestedSkills = [
-    { name: 'Docker', source: 'AI Inferred', confidence: 87 },
-    { name: 'GraphQL', source: 'Peer Endorsement', confidence: 72 },
-    { name: 'Kubernetes', source: 'Task History', confidence: 65 },
-  ];
 
   if (loading) {
     return (
@@ -258,38 +254,6 @@ export default function OverviewPage() {
           </div>
         </div>
 
-        {/* AI Suggestions */}
-        <div className="bg-card border border-border rounded-2xl p-5">
-          <div className="flex items-center gap-2 mb-4">
-            <div className="p-1.5 rounded-lg bg-indigo-500/10">
-              <Cpu className="w-4 h-4 text-indigo-500" />
-            </div>
-            <h3 className="font-semibold">AI-Suggested Skills</h3>
-            <Badge className="bg-indigo-500/10 text-indigo-600 border-indigo-500/20 text-[10px]">3 new</Badge>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {suggestedSkills.map((s) => (
-              <div key={s.name} className="flex items-center gap-3 p-3 rounded-xl border border-border bg-muted/30">
-                <div className="w-8 h-8 rounded-lg bg-indigo-500/10 flex items-center justify-center">
-                  <Zap className="w-4 h-4 text-indigo-500" />
-                </div>
-                <div className="flex-1">
-                  <div className="text-sm font-medium">{s.name}</div>
-                  <div className="text-xs text-muted-foreground">{s.source}</div>
-                </div>
-                <div className="text-right">
-                  <div className="text-sm font-semibold text-indigo-600">{s.confidence}%</div>
-                </div>
-              </div>
-            ))}
-          </div>
-          <div className="pt-3 border-t border-border mt-3">
-            <div className="flex items-center gap-2 text-sm text-muted-foreground">
-              <Brain className="w-4 h-4 text-indigo-500" />
-              <span>Skills auto-detected from task history & peer activity</span>
-            </div>
-          </div>
-        </div>
       </div>
     </div>
   );

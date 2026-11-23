@@ -1,9 +1,10 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
+import { useSimRefresh } from '@/hooks/useSimRefresh';
 import {
-  Plus, Search, Filter, Calendar, ChevronDown, X, Loader2,
-  CheckCircle2, Circle
+  Plus, Search, Calendar, X, Loader2,
+  CheckCircle2, Pencil, Trash2
 } from 'lucide-react';
 import {
   DndContext, DragOverlay, useDraggable, useDroppable,
@@ -12,6 +13,7 @@ import {
 import { Topbar } from '@/components/layout/Topbar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { AppSelect } from '@/components/ui/app-select';
 import { cn } from '@/lib/utils';
 
 type TaskStatus = 'open' | 'assigned' | 'in_progress' | 'review' | 'completed' | 'cancelled';
@@ -24,11 +26,14 @@ interface Task {
   priority: TaskPriority;
   deadline?: string | null;
   estimatedHours?: number | null;
+  description?: string | null;
   tags: string[];
   project: { id: string; name: string };
   assignedTo?: { id: string; firstName: string; lastName: string } | null;
+  createdBy:   { id: string; firstName: string; lastName: string };
   requiredSkills: { skill: { id: string; name: string } }[];
   effortLogs: { hours: number }[];
+  createdById: string;
 }
 
 interface User { id: string; firstName: string; lastName: string; role: string; }
@@ -50,8 +55,21 @@ const priorityConfig: Record<TaskPriority, { color: string; bg: string; dot: str
   low: { color: 'text-blue-600', bg: 'bg-blue-500/10', dot: 'bg-blue-500' },
 };
 
-function TaskCard({ task, isDragging, onAssign, isManager }: {
-  task: Task; isDragging?: boolean; onAssign?: (task: Task) => void; isManager?: boolean;
+const PRIORITY_OPTIONS = [
+  { value: 'critical', label: 'Critical' },
+  { value: 'high',     label: 'High' },
+  { value: 'medium',   label: 'Medium' },
+  { value: 'low',      label: 'Low' },
+];
+
+function TaskCard({ task, isDragging, onAssign, isManager, canEditDelete, onEdit, onDelete }: {
+  task: Task;
+  isDragging?: boolean;
+  onAssign?: (task: Task) => void;
+  isManager?: boolean;
+  canEditDelete?: boolean;
+  onEdit?: (task: Task) => void;
+  onDelete?: (id: string) => void;
 }) {
   const pc = priorityConfig[task.priority];
   const loggedHours = task.effortLogs.reduce((s, l) => s + l.hours, 0);
@@ -91,42 +109,84 @@ function TaskCard({ task, isDragging, onAssign, isManager }: {
           </div>
         </div>
       )}
-      <div className="flex items-center gap-2 mt-1">
-        {task.assignedTo ? (
-          <div className="flex items-center gap-1">
-            <div className="w-5 h-5 rounded-full bg-indigo-500/20 flex items-center justify-center text-[9px] font-bold text-indigo-600">
-              {task.assignedTo.firstName[0]}{task.assignedTo.lastName[0]}
+      <div className="flex items-center justify-between mt-2 pt-2 border-t border-border/40">
+        {/* Assigned to */}
+        <div className="flex items-center gap-1 min-w-0">
+          {task.assignedTo ? (
+            <>
+              <div className="w-5 h-5 rounded-full bg-indigo-500/20 flex items-center justify-center text-[9px] font-bold text-indigo-600 flex-shrink-0">
+                {task.assignedTo.firstName[0]}{task.assignedTo.lastName[0]}
+              </div>
+              <span className="text-[10px] text-muted-foreground truncate">{task.assignedTo.firstName} {task.assignedTo.lastName[0]}.</span>
+            </>
+          ) : isManager && onAssign ? (
+            <button onClick={(e) => { e.stopPropagation(); onAssign(task); }}
+              className="text-[10px] text-indigo-500 hover:text-indigo-600 flex items-center gap-0.5">
+              <Plus className="w-3 h-3" /> Assign
+            </button>
+          ) : (
+            <span className="text-[10px] text-muted-foreground/50 italic">Unassigned</span>
+          )}
+        </div>
+
+        {/* Created by + deadline */}
+        <div className="flex items-center gap-2 flex-shrink-0">
+          <span className="text-[10px] text-muted-foreground/60">
+            by {task.createdBy.firstName} {task.createdBy.lastName[0]}.
+          </span>
+          {task.deadline && (
+            <div className="flex items-center gap-0.5 text-[10px] text-muted-foreground">
+              <Calendar className="w-3 h-3" />
+              {new Date(task.deadline).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
             </div>
-            <span className="text-[10px] text-muted-foreground">{task.assignedTo.firstName}</span>
-          </div>
-        ) : isManager && onAssign ? (
-          <button onClick={(e) => { e.stopPropagation(); onAssign(task); }}
-            className="text-[10px] text-indigo-500 hover:text-indigo-600 flex items-center gap-0.5">
-            <Plus className="w-3 h-3" /> Assign
-          </button>
-        ) : null}
-        {task.deadline && (
-          <div className="flex items-center gap-1 ml-auto text-[10px] text-muted-foreground">
-            <Calendar className="w-3 h-3" />
-            {new Date(task.deadline).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-          </div>
-        )}
+          )}
+        </div>
       </div>
+      {canEditDelete && (
+        <div className="flex items-center gap-1.5 mt-2 pt-2 border-t border-border/50">
+          <button
+            onClick={(e) => { e.stopPropagation(); onEdit?.(task); }}
+            className="flex items-center gap-1 text-[10px] text-muted-foreground hover:text-indigo-500 transition-colors"
+          >
+            <Pencil className="w-3 h-3" /> Edit
+          </button>
+          <button
+            onClick={(e) => { e.stopPropagation(); onDelete?.(task.id); }}
+            className="flex items-center gap-1 text-[10px] text-muted-foreground hover:text-red-500 transition-colors ml-auto"
+          >
+            <Trash2 className="w-3 h-3" /> Delete
+          </button>
+        </div>
+      )}
     </div>
   );
 }
 
-function DraggableCard({ task, onAssign, isManager }: { task: Task; onAssign?: (task: Task) => void; isManager?: boolean }) {
+function DraggableCard({ task, onAssign, isManager, canEditDelete, onEdit, onDelete }: {
+  task: Task;
+  onAssign?: (task: Task) => void;
+  isManager?: boolean;
+  canEditDelete?: boolean;
+  onEdit?: (task: Task) => void;
+  onDelete?: (id: string) => void;
+}) {
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id: task.id });
   return (
     <div ref={setNodeRef} {...attributes} {...listeners}>
-      <TaskCard task={task} isDragging={isDragging} onAssign={onAssign} isManager={isManager} />
+      <TaskCard task={task} isDragging={isDragging} onAssign={onAssign} isManager={isManager}
+        canEditDelete={canEditDelete} onEdit={onEdit} onDelete={onDelete} />
     </div>
   );
 }
 
-function KanbanColumn({ column, tasks, onAssign, isManager }: {
-  column: typeof COLUMNS[0]; tasks: Task[]; onAssign?: (task: Task) => void; isManager?: boolean;
+function KanbanColumn({ column, tasks, onAssign, isManager, onEdit, onDelete, canEditDelete }: {
+  column: typeof COLUMNS[0];
+  tasks: Task[];
+  onAssign?: (task: Task) => void;
+  isManager?: boolean;
+  onEdit?: (task: Task) => void;
+  onDelete?: (id: string) => void;
+  canEditDelete?: (task: Task) => boolean;
 }) {
   const { isOver, setNodeRef } = useDroppable({ id: column.id });
   return (
@@ -139,7 +199,10 @@ function KanbanColumn({ column, tasks, onAssign, isManager }: {
         <span className="ml-auto text-xs text-muted-foreground bg-muted rounded-full px-2 py-0.5">{tasks.length}</span>
       </div>
       <div className="flex-1 p-2 space-y-2 overflow-y-auto">
-        {tasks.map(t => <DraggableCard key={t.id} task={t} onAssign={onAssign} isManager={isManager} />)}
+        {tasks.map(t => (
+          <DraggableCard key={t.id} task={t} onAssign={onAssign} isManager={isManager}
+            canEditDelete={canEditDelete?.(t)} onEdit={onEdit} onDelete={onDelete} />
+        ))}
         {tasks.length === 0 && (
           <div className="flex items-center justify-center h-20 text-xs text-muted-foreground/50">Drop here</div>
         )}
@@ -166,6 +229,12 @@ export default function TasksPage() {
     estimatedHours: '', assignedToId: '', skillIds: [] as string[],
   });
 
+  const [editTask,      setEditTask]      = useState<Task | null>(null);
+  const [editForm,      setEditForm]      = useState({ title: '', description: '', priority: 'medium', deadline: '', estimatedHours: '' });
+  const [editLoading,   setEditLoading]   = useState(false);
+  const [deleteTaskId,  setDeleteTaskId]  = useState<string | null>(null);
+  const [deleteLoading, setDeleteLoading] = useState(false);
+
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
   const isManager = currentUser && ['manager', 'admin', 'executive'].includes(currentUser.role);
 
@@ -185,9 +254,9 @@ export default function TasksPage() {
   }, []);
 
   useEffect(() => { fetchAll(); }, [fetchAll]);
+  useSimRefresh(fetchAll);
 
   useEffect(() => {
-    // Fetch users and projects for forms (manager only)
     Promise.all([
       fetch('/api/users').then(r => r.json()),
       fetch('/api/projects').then(r => r.json()).catch(() => []),
@@ -223,7 +292,6 @@ export default function TasksPage() {
     e.preventDefault();
     setCreateLoading(true);
     try {
-      // Use first project if none selected and we have projects
       const projectId = newTask.projectId || projects[0]?.id;
       if (!projectId) {
         alert('No projects available. Please create a project first.');
@@ -259,6 +327,50 @@ export default function TasksPage() {
     await fetchAll();
   };
 
+  const openEdit = (task: Task) => {
+    setEditForm({
+      title:          task.title,
+      description:    task.description || '',
+      priority:       task.priority,
+      deadline:       task.deadline ? task.deadline.split('T')[0] : '',
+      estimatedHours: task.estimatedHours ? String(task.estimatedHours) : '',
+    });
+    setEditTask(task);
+  };
+
+  const handleEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editTask) return;
+    setEditLoading(true);
+    try {
+      const res = await fetch(`/api/tasks/${editTask.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(editForm),
+      });
+      if (res.ok) {
+        setEditTask(null);
+        await fetchAll();
+      }
+    } finally {
+      setEditLoading(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!deleteTaskId) return;
+    setDeleteLoading(true);
+    try {
+      await fetch(`/api/tasks/${deleteTaskId}`, { method: 'DELETE' });
+      setDeleteTaskId(null);
+      await fetchAll();
+    } finally {
+      setDeleteLoading(false);
+    }
+  };
+
+  const canEditDelete = (task: Task) => task.createdById === currentUser?.id;
+
   const filtered = tasks.filter(t =>
     t.title.toLowerCase().includes(search.toLowerCase()) ||
     t.project.name.toLowerCase().includes(search.toLowerCase())
@@ -284,12 +396,16 @@ export default function TasksPage() {
               </button>
             ))}
           </div>
-          {isManager && (
-            <Button size="sm" onClick={() => setShowCreate(true)}
-              style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)' }} className="text-white gap-1.5">
-              <Plus className="w-4 h-4" /> New Task
-            </Button>
-          )}
+          {/* New Task button — available to everyone */}
+          <Button size="sm" onClick={() => {
+            if (currentUser && !isManager) {
+              setNewTask(p => ({ ...p, assignedToId: currentUser.id }));
+            }
+            setShowCreate(true);
+          }}
+            style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)' }} className="text-white gap-1.5">
+            <Plus className="w-4 h-4" /> New Task
+          </Button>
         </div>
 
         {/* Stats */}
@@ -311,10 +427,15 @@ export default function TasksPage() {
             <div className="flex gap-4 overflow-x-auto pb-4">
               {COLUMNS.map(col => (
                 <div key={col.id} className="flex-shrink-0 w-60">
-                  <KanbanColumn column={col}
+                  <KanbanColumn
+                    column={col}
                     tasks={filtered.filter(t => t.status === col.id)}
                     onAssign={setAssignDialog}
-                    isManager={!!isManager} />
+                    isManager={!!isManager}
+                    onEdit={openEdit}
+                    onDelete={(id) => setDeleteTaskId(id)}
+                    canEditDelete={canEditDelete}
+                  />
                 </div>
               ))}
             </div>
@@ -327,7 +448,7 @@ export default function TasksPage() {
             <table className="w-full text-sm">
               <thead>
                 <tr className="border-b border-border bg-muted/30">
-                  {['Task', 'Project', 'Priority', 'Status', 'Assigned', 'Deadline'].map(h => (
+                  {['Task', 'Project', 'Priority', 'Status', 'Assigned To', 'Created By', 'Deadline', ''].map(h => (
                     <th key={h} className="px-4 py-3 text-left text-xs font-semibold text-muted-foreground">{h}</th>
                   ))}
                 </tr>
@@ -335,19 +456,51 @@ export default function TasksPage() {
               <tbody>
                 {filtered.map(task => {
                   const pc = priorityConfig[task.priority];
+                  const canEdit = task.createdById === currentUser?.id;
                   return (
                     <tr key={task.id} className="border-b border-border/50 hover:bg-muted/30 transition-colors">
-                      <td className="px-4 py-3 font-medium max-w-48 truncate">{task.title}</td>
+                      <td className="px-4 py-3 font-medium max-w-40 truncate">{task.title}</td>
                       <td className="px-4 py-3 text-muted-foreground text-xs">{task.project.name}</td>
                       <td className="px-4 py-3">
                         <Badge className={cn('text-xs border-0 capitalize', pc.bg, pc.color)}>{task.priority}</Badge>
                       </td>
                       <td className="px-4 py-3 text-xs text-muted-foreground capitalize">{task.status.replace('_', ' ')}</td>
-                      <td className="px-4 py-3 text-xs text-muted-foreground">
-                        {task.assignedTo ? `${task.assignedTo.firstName} ${task.assignedTo.lastName}` : '—'}
+                      {/* Assigned To */}
+                      <td className="px-4 py-3">
+                        {task.assignedTo ? (
+                          <div className="flex items-center gap-1.5">
+                            <div className="w-5 h-5 rounded-full bg-indigo-500/20 flex items-center justify-center text-[9px] font-bold text-indigo-600 flex-shrink-0">
+                              {task.assignedTo.firstName[0]}{task.assignedTo.lastName[0]}
+                            </div>
+                            <span className="text-xs text-foreground">{task.assignedTo.firstName} {task.assignedTo.lastName}</span>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-muted-foreground/50 italic">Unassigned</span>
+                        )}
+                      </td>
+                      {/* Created By */}
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-1.5">
+                          <div className="w-5 h-5 rounded-full bg-muted flex items-center justify-center text-[9px] font-bold text-muted-foreground flex-shrink-0">
+                            {task.createdBy.firstName[0]}{task.createdBy.lastName[0]}
+                          </div>
+                          <span className="text-xs text-muted-foreground">{task.createdBy.firstName} {task.createdBy.lastName}</span>
+                        </div>
                       </td>
                       <td className="px-4 py-3 text-xs text-muted-foreground">
                         {task.deadline ? new Date(task.deadline).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '—'}
+                      </td>
+                      <td className="px-4 py-3">
+                        {canEdit && (
+                          <div className="flex items-center gap-1.5">
+                            <button onClick={() => openEdit(task)} className="text-xs text-muted-foreground hover:text-indigo-500 transition-colors p-1">
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                            <button onClick={() => setDeleteTaskId(task.id)} className="text-xs text-muted-foreground hover:text-red-500 transition-colors p-1">
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
@@ -362,12 +515,21 @@ export default function TasksPage() {
       {showCreate && (
         <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
           <div className="bg-card border border-border rounded-2xl p-6 w-full max-w-lg shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between mb-4">
+            <div className="flex items-center justify-between mb-1">
               <h2 className="font-semibold text-lg">Create New Task</h2>
               <button onClick={() => setShowCreate(false)} className="text-muted-foreground hover:text-foreground">
                 <X className="w-5 h-5" />
               </button>
             </div>
+
+            {/* Employee hint */}
+            {!isManager && (
+              <p className="text-xs text-muted-foreground mb-4 flex items-center gap-1.5">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 flex-shrink-0" />
+                This task will be assigned to you automatically.
+              </p>
+            )}
+
             <form onSubmit={handleCreateTask} className="space-y-4">
               <div>
                 <label className="text-sm text-muted-foreground block mb-1">Title *</label>
@@ -384,18 +546,21 @@ export default function TasksPage() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-sm text-muted-foreground block mb-1">Project *</label>
-                  <select value={newTask.projectId} onChange={e => setNewTask(p => ({ ...p, projectId: e.target.value }))}
-                    className="w-full p-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none" required>
-                    <option value="">Select project...</option>
-                    {projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
-                  </select>
+                  <AppSelect
+                    value={newTask.projectId}
+                    onChange={v => setNewTask(p => ({ ...p, projectId: v }))}
+                    options={projects.map(p => ({ value: p.id, label: p.name }))}
+                    placeholder="Select project..."
+                    required
+                  />
                 </div>
                 <div>
                   <label className="text-sm text-muted-foreground block mb-1">Priority</label>
-                  <select value={newTask.priority} onChange={e => setNewTask(p => ({ ...p, priority: e.target.value }))}
-                    className="w-full p-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none">
-                    {['critical', 'high', 'medium', 'low'].map(v => <option key={v} value={v}>{v}</option>)}
-                  </select>
+                  <AppSelect
+                    value={newTask.priority}
+                    onChange={v => setNewTask(p => ({ ...p, priority: v }))}
+                    options={PRIORITY_OPTIONS}
+                  />
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
@@ -411,14 +576,20 @@ export default function TasksPage() {
                     placeholder="0" min="0" step="0.5" />
                 </div>
               </div>
-              <div>
-                <label className="text-sm text-muted-foreground block mb-1">Assign To</label>
-                <select value={newTask.assignedToId} onChange={e => setNewTask(p => ({ ...p, assignedToId: e.target.value }))}
-                  className="w-full p-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none">
-                  <option value="">Unassigned (open)</option>
-                  {users.map(u => <option key={u.id} value={u.id}>{u.firstName} {u.lastName} ({u.role})</option>)}
-                </select>
-              </div>
+
+              {/* Assign To — managers only */}
+              {isManager && (
+                <div>
+                  <label className="text-sm text-muted-foreground block mb-1">Assign To</label>
+                  <AppSelect
+                    value={newTask.assignedToId}
+                    onChange={v => setNewTask(p => ({ ...p, assignedToId: v }))}
+                    emptyLabel="Unassigned (open)"
+                    options={users.map(u => ({ value: u.id, label: `${u.firstName} ${u.lastName} (${u.role})` }))}
+                  />
+                </div>
+              )}
+
               {skills.length > 0 && (
                 <div>
                   <label className="text-sm text-muted-foreground block mb-1">Required Skills</label>
@@ -449,6 +620,89 @@ export default function TasksPage() {
                 </Button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Task Modal */}
+      {editTask && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+          <div className="bg-card border border-border rounded-2xl p-6 w-full max-w-lg shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="font-semibold text-lg">Edit Task</h2>
+              <button onClick={() => setEditTask(null)} className="text-muted-foreground hover:text-foreground">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleEdit} className="space-y-4">
+              <div>
+                <label className="text-sm text-muted-foreground block mb-1">Title *</label>
+                <input value={editForm.title} onChange={e => setEditForm(p => ({ ...p, title: e.target.value }))}
+                  className="w-full p-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/30"
+                  required />
+              </div>
+              <div>
+                <label className="text-sm text-muted-foreground block mb-1">Description</label>
+                <textarea value={editForm.description} onChange={e => setEditForm(p => ({ ...p, description: e.target.value }))}
+                  className="w-full p-2.5 text-sm border border-border rounded-xl bg-background resize-none focus:outline-none focus:ring-2 focus:ring-primary/30"
+                  rows={2} />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-sm text-muted-foreground block mb-1">Priority</label>
+                  <AppSelect
+                    value={editForm.priority}
+                    onChange={v => setEditForm(p => ({ ...p, priority: v }))}
+                    options={PRIORITY_OPTIONS}
+                  />
+                </div>
+                <div>
+                  <label className="text-sm text-muted-foreground block mb-1">Deadline</label>
+                  <input type="date" value={editForm.deadline} onChange={e => setEditForm(p => ({ ...p, deadline: e.target.value }))}
+                    className="w-full p-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none" />
+                </div>
+              </div>
+              <div>
+                <label className="text-sm text-muted-foreground block mb-1">Est. Hours</label>
+                <input type="number" value={editForm.estimatedHours} onChange={e => setEditForm(p => ({ ...p, estimatedHours: e.target.value }))}
+                  className="w-full p-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none"
+                  placeholder="0" min="0" step="0.5" />
+              </div>
+              <div className="flex gap-3 pt-2">
+                <Button type="button" variant="outline" className="flex-1" onClick={() => setEditTask(null)}>Cancel</Button>
+                <Button type="submit" disabled={editLoading} className="flex-1 text-white"
+                  style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)' }}>
+                  {editLoading ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Saving...</> : 'Save Changes'}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation */}
+      {deleteTaskId && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+          <div className="bg-card border border-border rounded-2xl p-6 w-full max-w-sm shadow-2xl">
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-10 h-10 rounded-full bg-red-500/10 flex items-center justify-center flex-shrink-0">
+                <Trash2 className="w-5 h-5 text-red-500" />
+              </div>
+              <div>
+                <h2 className="font-semibold">Delete Task</h2>
+                <p className="text-sm text-muted-foreground">This action cannot be undone.</p>
+              </div>
+            </div>
+            <div className="flex gap-3">
+              <Button variant="outline" className="flex-1" onClick={() => setDeleteTaskId(null)}>Cancel</Button>
+              <Button
+                className="flex-1 bg-red-500 hover:bg-red-600 text-white"
+                disabled={deleteLoading}
+                onClick={handleDelete}
+              >
+                {deleteLoading ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" />Deleting...</> : 'Delete'}
+              </Button>
+            </div>
           </div>
         </div>
       )}

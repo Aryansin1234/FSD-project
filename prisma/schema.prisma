@@ -130,6 +130,7 @@ model User {
   burnoutSnapshots   BurnoutSnapshot[]
   notifications      Notification[]
   projectsOwned      Project[]
+  projectMemberships ProjectMember[]   @relation("ProjectMemberUser")
   auditLogs          AuditLog[]        @relation("AuditActor")
   deptHead           Department[]      @relation("DeptHead")
 
@@ -205,10 +206,24 @@ model Project {
   createdAt   DateTime      @default(now())
   updatedAt   DateTime      @updatedAt
 
-  tasks Task[]
+  tasks   Task[]
+  members ProjectMember[]
 
   @@index([ownerId])
   @@map("projects")
+}
+
+model ProjectMember {
+  id        String   @id @default(uuid())
+  projectId String
+  project   Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User     @relation("ProjectMemberUser", fields: [userId], references: [id], onDelete: Cascade)
+  addedAt   DateTime @default(now())
+
+  @@unique([projectId, userId])
+  @@index([projectId])
+  @@map("project_members")
 }
 
 model Task {

@@ -3,11 +3,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
   Clock, Plus, ChevronLeft, ChevronRight, Play, Square,
-  AlertCircle, Check, Loader2, CheckCircle, XCircle
+  AlertCircle, Check, Loader2, CheckCircle, XCircle, X
 } from 'lucide-react';
 import { Topbar } from '@/components/layout/Topbar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { AppSelect } from '@/components/ui/app-select';
 import { cn } from '@/lib/utils';
 
 interface Task { id: string; title: string; project: { name: string }; }
@@ -41,8 +42,12 @@ function getWeekStart(date: Date): Date {
   return d;
 }
 
-function formatDate(d: Date) {
-  return d.toISOString().split('T')[0];
+/** Format a Date as YYYY-MM-DD using LOCAL timezone (not UTC) */
+function formatDate(d: Date): string {
+  const year  = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day   = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
 }
 
 export default function EffortPage() {
@@ -62,6 +67,12 @@ export default function EffortPage() {
   const [logNotes, setLogNotes] = useState('');
   const [logError, setLogError] = useState('');
   const [logSuccess, setLogSuccess] = useState(false);
+
+  // Edit/Delete log
+  const [editLog, setEditLog] = useState<{ id: string; hours: number; notes: string } | null>(null);
+  const [editLogLoading, setEditLogLoading] = useState(false);
+  const [deleteLogId, setDeleteLogId] = useState<string | null>(null);
+  const [deleteLogLoading, setDeleteLogLoading] = useState(false);
 
   // Timer
   const [timerRunning, setTimerRunning] = useState(false);
@@ -83,8 +94,10 @@ export default function EffortPage() {
     return { label: d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), iso: formatDate(d) };
   });
 
-  // Max date for effort entry = today + 2 days
-  const maxDateStr = formatDate(new Date(Date.now() + 2 * 24 * 60 * 60 * 1000));
+  // Max date = today + 2 days (local)
+  const maxDate = new Date();
+  maxDate.setDate(maxDate.getDate() + 2);
+  const maxDateStr = formatDate(maxDate);
 
   const isManager = currentUser && ['manager', 'admin', 'executive'].includes(currentUser.role);
 
@@ -98,11 +111,19 @@ export default function EffortPage() {
 
   const fetchTasks = useCallback(async () => {
     if (!currentUser) return;
-    const res = await fetch(`/api/tasks?assignedTo=${currentUser.id}`);
-    if (res.ok) {
-      const data = await res.json();
-      setMyTasks(Array.isArray(data) ? data : []);
-    }
+    // Fetch both assigned tasks AND tasks created by this user
+    const [assignedRes, createdRes] = await Promise.all([
+      fetch(`/api/tasks?assignedTo=${currentUser.id}`),
+      fetch(`/api/tasks?createdBy=${currentUser.id}`),
+    ]);
+    const [assigned, created] = await Promise.all([
+      assignedRes.ok ? assignedRes.json() : [],
+      createdRes.ok  ? createdRes.json()  : [],
+    ]);
+    // Merge + deduplicate by id
+    const all = [...(Array.isArray(assigned) ? assigned : []), ...(Array.isArray(created) ? created : [])];
+    const seen = new Set<string>();
+    setMyTasks(all.filter(t => { if (seen.has(t.id)) return false; seen.add(t.id); return true; }));
   }, [currentUser]);
 
   const fetchLogs = useCallback(async () => {
@@ -152,12 +173,48 @@ export default function EffortPage() {
     }
   };
 
+  const handleEditLog = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editLog) return;
+    setEditLogLoading(true);
+    try {
+      const log = logs.find(l => l.id === editLog.id);
+      if (!log) return;
+      await fetch('/api/effort', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          taskId: log.taskId,
+          date: log.date.split('T')[0],
+          hours: editLog.hours,
+          notes: editLog.notes,
+        }),
+      });
+      setEditLog(null);
+      await fetchLogs();
+    } finally {
+      setEditLogLoading(false);
+    }
+  };
+
+  const handleDeleteLog = async () => {
+    if (!deleteLogId) return;
+    setDeleteLogLoading(true);
+    try {
+      await fetch(`/api/effort/${deleteLogId}`, { method: 'DELETE' });
+      setDeleteLogId(null);
+      await fetchLogs();
+    } finally {
+      setDeleteLogLoading(false);
+    }
+  };
+
   const submitLog = async (e: React.FormEvent) => {
     e.preventDefault();
     setLogError('');
     setLogSuccess(false);
-    if (!logTaskId || !logHours || !logDate) {
-      setLogError('Task, hours and date are required');
+    if (!logTaskId || !logHours || Number(logHours) <= 0 || !logDate) {
+      setLogError('Task, hours (> 0) and date are required');
       return;
     }
     if (new Date(logDate) > new Date(maxDateStr)) {
@@ -181,7 +238,25 @@ export default function EffortPage() {
     }
   };
 
+  const [showSubmitModal, setShowSubmitModal] = useState<'no_drafts' | 'already_submitted' | null>(null);
+
   const submitWeek = async () => {
+    const draftLogs      = logs.filter(l => l.status === 'draft');
+    const submittedLogs  = logs.filter(l => l.status === 'submitted');
+
+    if (draftLogs.length === 0 && logs.length === 0) {
+      setShowSubmitModal('no_drafts');
+      return;
+    }
+    if (draftLogs.length === 0 && submittedLogs.length > 0) {
+      setShowSubmitModal('already_submitted');
+      return;
+    }
+    if (draftLogs.length === 0) {
+      setShowSubmitModal('no_drafts');
+      return;
+    }
+
     setSubmitLoading(true);
     try {
       await fetch('/api/effort/submit-week', {
@@ -305,25 +380,49 @@ export default function EffortPage() {
               <form onSubmit={submitLog} className="space-y-3">
                 <div>
                   <label className="text-xs text-muted-foreground mb-1.5 block">Task</label>
-                  <select value={logTaskId} onChange={e => setLogTaskId(e.target.value)}
-                    className="w-full p-2 text-sm border border-border rounded-xl bg-card focus:outline-none focus:ring-2 focus:ring-primary/30" required>
-                    <option value="">Select task...</option>
-                    {myTasks.map(t => <option key={t.id} value={t.id}>{t.title}</option>)}
-                  </select>
+                  <AppSelect
+                    value={logTaskId}
+                    onChange={setLogTaskId}
+                    options={myTasks.map(t => ({ value: t.id, label: `${t.title}  ·  ${t.project.name}` }))}
+                    placeholder="Select task..."
+                  />
                 </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="text-xs text-muted-foreground mb-1.5 block">Hours</label>
-                    <input type="number" value={logHours} onChange={e => setLogHours(e.target.value)}
-                      className="w-full p-2 text-sm border border-border rounded-xl bg-card focus:outline-none focus:ring-2 focus:ring-primary/30"
-                      placeholder="0.0" min="0.1" max="24" step="0.5" required />
+
+                {/* Hours — quick pick + custom */}
+                <div>
+                  <label className="text-xs text-muted-foreground mb-1.5 block">Hours</label>
+                  <div className="flex items-center gap-1.5 flex-wrap mb-2">
+                    {[0.5, 1, 2, 3, 4, 6, 8].map(h => (
+                      <button
+                        key={h}
+                        type="button"
+                        onClick={() => setLogHours(String(h))}
+                        className={cn(
+                          'px-2.5 py-1 rounded-lg text-xs font-medium border transition-all',
+                          logHours === String(h)
+                            ? 'bg-indigo-500 text-white border-indigo-500'
+                            : 'border-border text-muted-foreground hover:border-indigo-500/40 hover:text-foreground'
+                        )}
+                      >
+                        {h}h
+                      </button>
+                    ))}
+                    <input
+                      type="number"
+                      value={[0.5,1,2,3,4,6,8].includes(Number(logHours)) ? '' : logHours}
+                      onChange={e => setLogHours(e.target.value)}
+                      className="w-16 px-2 py-1 text-xs border border-border rounded-lg bg-background focus:outline-none focus:ring-2 focus:ring-primary/30 text-center"
+                      placeholder="Custom"
+                      min="0.1" max="24" step="0.5"
+                    />
                   </div>
-                  <div>
-                    <label className="text-xs text-muted-foreground mb-1.5 block">Date</label>
-                    <input type="date" value={logDate} onChange={e => setLogDate(e.target.value)}
-                      max={maxDateStr}
-                      className="w-full p-2 text-sm border border-border rounded-xl bg-card focus:outline-none focus:ring-2 focus:ring-primary/30" required />
-                  </div>
+                </div>
+
+                <div>
+                  <label className="text-xs text-muted-foreground mb-1.5 block">Date</label>
+                  <input type="date" value={logDate} onChange={e => setLogDate(e.target.value)}
+                    max={maxDateStr}
+                    className="w-full p-2 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/30" required />
                 </div>
                 <div>
                   <label className="text-xs text-muted-foreground mb-1.5 block">Notes (optional)</label>
@@ -387,7 +486,7 @@ export default function EffortPage() {
                       const taskLogs = logs.filter(l => l.taskId === task.id);
                       const days = DATES.map(d => {
                         const log = taskLogs.find(l => l.date.startsWith(d.iso));
-                        return { hours: log?.hours ?? 0, status: log?.status ?? 'draft' };
+                        return { hours: log?.hours ?? 0, status: log?.status ?? 'draft', iso: d.iso };
                       });
                       const total = days.reduce((s, d) => s + d.hours, 0);
                       const latestStatus = taskLogs[0]?.status || 'draft';
@@ -400,16 +499,28 @@ export default function EffortPage() {
                           </td>
                           {days.map((d, i) => (
                             <td key={i} className="px-3 py-3 text-center">
-                              {d.hours > 0 ? (
-                                <div className={cn(
-                                  'inline-flex items-center justify-center w-12 h-8 rounded-lg text-sm font-medium',
-                                  d.hours > 8 ? 'bg-red-500/10 text-red-600' : 'bg-indigo-500/10 text-indigo-600'
-                                )}>
-                                  {d.hours}h
-                                </div>
-                              ) : (
-                                <div className="inline-flex items-center justify-center w-12 h-8 rounded-lg text-muted-foreground/30 text-xs border border-dashed border-border">—</div>
-                              )}
+                              {(() => {
+                                const log = taskLogs.find(l => l.date.startsWith(d.iso));
+                                return d.hours > 0 ? (
+                                  <div
+                                    className={cn(
+                                      'inline-flex items-center justify-center w-12 h-8 rounded-lg text-sm font-medium transition-all',
+                                      d.hours > 8 ? 'bg-red-500/10 text-red-600' : 'bg-indigo-500/10 text-indigo-600',
+                                      log?.status === 'draft' && 'cursor-pointer hover:ring-2 hover:ring-primary/30',
+                                    )}
+                                    onClick={() => {
+                                      if (log?.status === 'draft') {
+                                        setEditLog({ id: log.id, hours: log.hours, notes: log.notes || '' });
+                                      }
+                                    }}
+                                    title={log?.status === 'draft' ? 'Click to edit' : undefined}
+                                  >
+                                    {d.hours}h
+                                  </div>
+                                ) : (
+                                  <div className="inline-flex items-center justify-center w-12 h-8 rounded-lg text-muted-foreground/30 text-xs border border-dashed border-border">—</div>
+                                );
+                              })()}
                             </td>
                           ))}
                           <td className="px-4 py-3 text-center">
@@ -443,6 +554,102 @@ export default function EffortPage() {
           </div>
         </div>
       </div>
+
+      {editLog && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+          <div className="bg-card border border-border rounded-2xl p-6 w-full max-w-sm shadow-2xl">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="font-semibold">Edit Effort Entry</h2>
+              <button onClick={() => setEditLog(null)} className="text-muted-foreground hover:text-foreground">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <form onSubmit={handleEditLog} className="space-y-3">
+              <div>
+                <label className="text-sm text-muted-foreground block mb-1.5">Hours *</label>
+                <input
+                  type="number"
+                  value={editLog.hours}
+                  onChange={e => setEditLog(p => p ? { ...p, hours: Number(e.target.value) } : null)}
+                  className="w-full p-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-primary/30"
+                  min="0.1" max="24" step="0.5" required
+                />
+              </div>
+              <div>
+                <label className="text-sm text-muted-foreground block mb-1.5">Notes</label>
+                <textarea
+                  value={editLog.notes}
+                  onChange={e => setEditLog(p => p ? { ...p, notes: e.target.value } : null)}
+                  className="w-full p-2.5 text-sm border border-border rounded-xl bg-background resize-none focus:outline-none focus:ring-2 focus:ring-primary/30"
+                  rows={2}
+                  placeholder="What did you work on?"
+                />
+              </div>
+              <div className="flex gap-2 pt-1">
+                <Button type="button" variant="outline" size="sm"
+                  className="flex-1 text-red-500 border-red-500/30 hover:bg-red-500/10"
+                  onClick={() => { setDeleteLogId(editLog.id); setEditLog(null); }}>
+                  Delete Entry
+                </Button>
+                <Button type="submit" size="sm" disabled={editLogLoading}
+                  className="flex-1 text-white" style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)' }}>
+                  {editLogLoading ? 'Saving…' : 'Save'}
+                </Button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {deleteLogId && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+          <div className="bg-card border border-border rounded-2xl p-6 w-full max-w-sm shadow-2xl">
+            <h2 className="font-semibold mb-2">Delete Entry</h2>
+            <p className="text-sm text-muted-foreground mb-5">Remove this draft effort entry? This cannot be undone.</p>
+            <div className="flex gap-3">
+              <Button variant="outline" className="flex-1" onClick={() => setDeleteLogId(null)}>Cancel</Button>
+              <Button className="flex-1 bg-red-500 hover:bg-red-600 text-white" disabled={deleteLogLoading}
+                onClick={handleDeleteLog}>
+                {deleteLogLoading ? 'Deleting…' : 'Delete'}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Submit Week validation modal */}
+      {showSubmitModal && (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
+          <div className="bg-card border border-border rounded-2xl p-6 w-full max-w-sm shadow-2xl">
+            <div className="flex items-center gap-3 mb-4">
+              <div className={cn('w-10 h-10 rounded-full flex items-center justify-center flex-shrink-0',
+                showSubmitModal === 'already_submitted' ? 'bg-blue-500/10' : 'bg-amber-500/10')}>
+                <AlertCircle className={cn('w-5 h-5',
+                  showSubmitModal === 'already_submitted' ? 'text-blue-500' : 'text-amber-500')} />
+              </div>
+              <div>
+                <h2 className="font-semibold">
+                  {showSubmitModal === 'already_submitted' ? 'Already Submitted' : 'Nothing to Submit'}
+                </h2>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {showSubmitModal === 'already_submitted'
+                    ? 'Week is awaiting manager approval'
+                    : 'No draft entries found this week'}
+                </p>
+              </div>
+            </div>
+            <p className="text-sm text-muted-foreground mb-5">
+              {showSubmitModal === 'already_submitted'
+                ? 'All your entries for this week have already been submitted and are waiting for your manager to approve them.'
+                : 'You have no draft effort entries logged for this week. Use the Quick Log form on the left to record your hours before submitting.'}
+            </p>
+            <Button className="w-full text-white" style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)' }}
+              onClick={() => setShowSubmitModal(null)}>
+              Got it
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

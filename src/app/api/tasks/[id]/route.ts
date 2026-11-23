@@ -57,11 +57,20 @@ export async function DELETE(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const session = await getSession()
-  if (!session || !['manager', 'admin', 'executive'].includes(session.role)) {
+  if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+
+  const { id } = await params
+
+  const task = await prisma.task.findUnique({ where: { id }, select: { createdById: true } })
+  if (!task) return NextResponse.json({ error: 'Not found' }, { status: 404 })
+
+  const isManager = ['manager', 'admin', 'executive'].includes(session.role)
+  const isOwner   = task.createdById === session.userId
+
+  if (!isManager && !isOwner) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
 
-  const { id } = await params
   await prisma.task.delete({ where: { id } })
   return NextResponse.json({ ok: true })
 }

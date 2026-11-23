@@ -66,14 +66,14 @@ async function main() {
 
   // Manager first (so employees can reference managerId)
   const manager = await prisma.user.upsert({
-    where: { email: 'alex.rivera@skillforge.io' },
+    where: { email: 'varun.sharma@skillforge.io' },
     update: {},
     create: {
       id:           'user-alex-001',
-      email:        'alex.rivera@skillforge.io',
+      email:        'varun.sharma@skillforge.io',
       passwordHash,
       firstName:    'Alex',
-      lastName:     'Rivera',
+      lastName:     'D',
       role:         UserRole.manager,
       departmentId: deptEng.id,
       location:     'New York, NY',
@@ -82,14 +82,14 @@ async function main() {
   })
 
   const sarah = await prisma.user.upsert({
-    where: { email: 'sarah.chen@skillforge.io' },
+    where: { email: 'aryan.singh@skillforge.io' },
     update: {},
     create: {
       id:           'user-sarah-001',
-      email:        'sarah.chen@skillforge.io',
+      email:        'aryan.singh@skillforge.io',
       passwordHash,
-      firstName:    'Sarah',
-      lastName:     'Chen',
+      firstName:    'Aryan',
+      lastName:     'Singh',
       role:         UserRole.employee,
       departmentId: deptEng.id,
       managerId:    manager.id,
@@ -487,7 +487,7 @@ async function main() {
   // ── Notifications ─────────────────────────────────────────────────────────
   const notifData = [
     { id: 'notif-001', userId: sarah.id, type: NotificationType.task_assigned,   title: 'New Task Assigned',   message: 'You have been assigned "Write unit tests for auth module"',                read: false, href: '/tasks',  createdAt: new Date('2026-09-27T14:30:00Z') },
-    { id: 'notif-002', userId: sarah.id, type: NotificationType.effort_approved, title: 'Effort Approved',     message: 'Your timesheet for Sep 23-24 has been approved by Alex Rivera',             read: false, href: '/effort', createdAt: new Date('2026-09-27T10:00:00Z') },
+    { id: 'notif-002', userId: sarah.id, type: NotificationType.effort_approved, title: 'Effort Approved',     message: 'Your timesheet for Sep 23-24 has been approved by Varun D',             read: false, href: '/effort', createdAt: new Date('2026-09-27T10:00:00Z') },
     { id: 'notif-003', userId: sarah.id, type: NotificationType.skill_suggestion,title: 'New Skill Suggestion',message: 'AI detected Docker usage in recent tasks — add to your profile?',           read: true,  href: '/skills', createdAt: new Date('2026-09-26T16:00:00Z') },
     { id: 'notif-004', userId: sarah.id, type: NotificationType.deadline_reminder,title: 'Deadline Tomorrow',  message: '"Implement skill radar chart" is due tomorrow',                              read: true,  href: '/tasks',  createdAt: new Date('2026-09-28T09:00:00Z') },
     { id: 'notif-005', userId: marcus.id,type: NotificationType.burnout_alert,   title: 'Burnout Risk Alert',  message: 'Your workload has been elevated for 3 consecutive weeks. Consider a break.', read: false, href: '/career', createdAt: new Date('2026-09-28T08:00:00Z') },
@@ -525,8 +525,8 @@ async function main() {
 
   console.log('\nDatabase seeded successfully.')
   console.log('\nDemo accounts (password: demo1234):')
-  console.log('  sarah.chen@skillforge.io    — Employee')
-  console.log('  alex.rivera@skillforge.io   — Manager')
+  console.log('  aryan.singh@skillforge.io    — Employee')
+  console.log('  varun.sharma@skillforge.io   — Manager')
   console.log('  marcus.johnson@skillforge.io — Employee (high burnout risk)')
   console.log('  priya.patel@skillforge.io   — Employee')
   console.log('  david.kim@skillforge.io     — Employee')

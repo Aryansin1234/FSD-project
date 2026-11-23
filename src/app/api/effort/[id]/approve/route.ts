@@ -18,7 +18,7 @@ export async function PATCH(
     where: { id },
     data: { status: 'approved', approvedById: session.userId },
     include: {
-      user: { select: { firstName: true, email: true } },
+      user: { select: { id: true, firstName: true, email: true } },
     },
   })
 
@@ -27,6 +27,26 @@ export async function PATCH(
     log.user.email,
     Number(log.hours),
   ))
+
+  await prisma.auditLog.create({
+    data: {
+      actorId: session.userId,
+      action: 'effort.approved',
+      entityType: 'EffortLog',
+      entityId: id,
+      newValues: { status: 'approved', hours: Number(log.hours) },
+    },
+  })
+
+  await prisma.notification.create({
+    data: {
+      userId: log.user.id,
+      type: 'effort_approved',
+      title: 'Effort Approved',
+      message: `Your timesheet entry of ${Number(log.hours)}h has been approved.`,
+      href: '/effort',
+    },
+  })
 
   return NextResponse.json(log)
 }

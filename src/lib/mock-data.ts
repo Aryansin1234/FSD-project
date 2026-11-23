@@ -5,9 +5,9 @@ import type {
 
 export const currentUser: User = {
   id: 'u1',
-  email: 'sarah.chen@skillforge.io',
-  firstName: 'Sarah',
-  lastName: 'Chen',
+  email: 'aryan.singh@skillforge.io',
+  firstName: 'Aryan',
+  lastName: 'Singh',
   role: 'employee',
   department: 'Engineering',
   bio: 'Full-stack engineer with 5 years of experience building scalable web applications.',
@@ -31,9 +31,9 @@ export const currentUser: User = {
 
 export const managerUser: User = {
   id: 'u5',
-  email: 'alex.rivera@skillforge.io',
-  firstName: 'Alex',
-  lastName: 'Rivera',
+  email: 'varun.sharma@skillforge.io',
+  firstName: 'Varun',
+  lastName: 'Sharma',
   role: 'manager',
   department: 'Engineering',
   weeklyHours: 45,
@@ -45,7 +45,7 @@ export const managerUser: User = {
 
 export const teamMembers: TeamMember[] = [
   {
-    id: 'u1', name: 'Sarah Chen', role: 'Senior Engineer', department: 'Engineering',
+    id: 'u1', name: 'Aryan Singh', role: 'Senior Engineer', department: 'Engineering',
     utilization: 72, activeTasks: 5, weeklyHours: 38, burnoutScore: 28, burnoutBand: 'low',
     skills: [
       { id: 'us1', skillId: 's1', skillName: 'React', category: 'technical', proficiency: 5, source: 'self', verified: true, endorsements: 8, lastUsed: '2026-09-25' },
@@ -85,7 +85,7 @@ export const teamMembers: TeamMember[] = [
     ],
   },
   {
-    id: 'u5', name: 'Alex Rivera', role: 'Tech Lead', department: 'Engineering',
+    id: 'u5', name: 'Varun D', role: 'Tech Lead', department: 'Engineering',
     utilization: 85, activeTasks: 6, weeklyHours: 45, burnoutScore: 52, burnoutBand: 'medium',
     skills: [
       { id: 'us21', skillId: 's1', skillName: 'React', category: 'technical', proficiency: 4, source: 'self', verified: true, endorsements: 5, lastUsed: '2026-09-20' },
@@ -100,7 +100,7 @@ export const tasks: Task[] = [
   {
     id: 't1', title: 'Design payment gateway API', description: 'Create RESTful API endpoints for payment processing including Stripe integration.',
     status: 'in_progress', priority: 'critical', projectId: 'p1', projectName: 'SkillForge Platform',
-    assignedTo: 'u1', assignedToName: 'Sarah Chen', createdBy: 'u5',
+    assignedTo: 'u1', assignedToName: 'Aryan Singh', createdBy: 'u5',
     estimatedHours: 24, loggedHours: 14, deadline: '2026-10-05',
     requiredSkills: [
       { skillId: 's3', skillName: 'Node.js', minProficiency: 4, importance: 'must_have' },
@@ -112,7 +112,7 @@ export const tasks: Task[] = [
   {
     id: 't2', title: 'Implement skill radar chart component', description: 'Build an interactive D3.js radar chart for the skills visualization page.',
     status: 'review', priority: 'high', projectId: 'p1', projectName: 'SkillForge Platform',
-    assignedTo: 'u1', assignedToName: 'Sarah Chen', createdBy: 'u5',
+    assignedTo: 'u1', assignedToName: 'Aryan Singh', createdBy: 'u5',
     estimatedHours: 12, loggedHours: 11, deadline: '2026-09-30',
     requiredSkills: [
       { skillId: 's1', skillName: 'React', minProficiency: 4, importance: 'must_have' },
@@ -124,7 +124,7 @@ export const tasks: Task[] = [
   {
     id: 't3', title: 'Write unit tests for auth module', description: 'Achieve 90% code coverage for the authentication and authorization module.',
     status: 'assigned', priority: 'high', projectId: 'p1', projectName: 'SkillForge Platform',
-    assignedTo: 'u1', assignedToName: 'Sarah Chen', createdBy: 'u5',
+    assignedTo: 'u1', assignedToName: 'Aryan Singh', createdBy: 'u5',
     estimatedHours: 8, loggedHours: 0, deadline: '2026-10-08',
     requiredSkills: [
       { skillId: 's2', skillName: 'TypeScript', minProficiency: 3, importance: 'must_have' },
@@ -136,7 +136,7 @@ export const tasks: Task[] = [
   {
     id: 't4', title: 'Code review: Marcus PR #47', description: 'Review the burnout prediction ML pipeline integration PR.',
     status: 'open', priority: 'medium', projectId: 'p1', projectName: 'SkillForge Platform',
-    assignedTo: 'u1', assignedToName: 'Sarah Chen', createdBy: 'u5',
+    assignedTo: 'u1', assignedToName: 'Aryan Singh', createdBy: 'u5',
     estimatedHours: 3, loggedHours: 0, deadline: '2026-09-29',
     requiredSkills: [{ skillId: 's3', skillName: 'Node.js', minProficiency: 3, importance: 'must_have' }],
     tags: ['review', 'ml'], createdAt: '2026-09-27', updatedAt: '2026-09-27',
@@ -184,19 +184,19 @@ export const tasks: Task[] = [
 export const projects: Project[] = [
   {
     id: 'p1', name: 'SkillForge Platform v2.0', description: 'Complete rebuild of the workforce intelligence platform with AI capabilities.',
-    status: 'active', ownerId: 'u5', ownerName: 'Alex Rivera',
+    status: 'active', ownerId: 'u5', ownerName: 'Varun D',
     startDate: '2026-08-01', endDate: '2026-12-31', teamSize: 5, tasksTotal: 28, tasksCompleted: 14,
     health: 'on_track',
   },
   {
     id: 'p2', name: 'Data Pipeline Modernization', description: 'Migrate legacy ETL pipeline to modern streaming architecture.',
-    status: 'active', ownerId: 'u5', ownerName: 'Alex Rivera',
+    status: 'active', ownerId: 'u5', ownerName: 'Varun D',
     startDate: '2026-09-01', endDate: '2026-11-30', teamSize: 3, tasksTotal: 16, tasksCompleted: 5,
     health: 'at_risk',
   },
   {
     id: 'p3', name: 'Mobile App MVP', description: 'iOS and Android mobile application for field workforce management.',
-    status: 'planning', ownerId: 'u5', ownerName: 'Alex Rivera',
+    status: 'planning', ownerId: 'u5', ownerName: 'Varun D',
     startDate: '2026-11-01', endDate: '2027-03-31', teamSize: 0, tasksTotal: 0, tasksCompleted: 0,
     health: 'on_track',
   },
@@ -221,13 +221,13 @@ export const burnoutSnapshots: BurnoutSnapshot[] = [
 
 export const skillMatchCandidates: SkillMatchCandidate[] = [
   { userId: 'u2', userName: 'Marcus Johnson', role: 'Backend Engineer', matchScore: 0.94, skillOverlap: 95, workloadCapacity: 7, historicalPerformance: 92, proficiencyDepth: 96, reasons: ['Node.js Expert (5/5)', 'AWS proficiency (4/5)', '7% capacity available — tight but feasible'] },
-  { userId: 'u1', userName: 'Sarah Chen', role: 'Senior Engineer', matchScore: 0.81, skillOverlap: 82, workloadCapacity: 28, historicalPerformance: 89, proficiencyDepth: 78, reasons: ['Node.js Advanced (4/5)', '28% workload capacity available', '4.4/5 avg rating on similar tasks'] },
+  { userId: 'u1', userName: 'Aryan Singh', role: 'Senior Engineer', matchScore: 0.81, skillOverlap: 82, workloadCapacity: 28, historicalPerformance: 89, proficiencyDepth: 78, reasons: ['Node.js Advanced (4/5)', '28% workload capacity available', '4.4/5 avg rating on similar tasks'] },
   { userId: 'u4', userName: 'David Kim', role: 'DevOps Engineer', matchScore: 0.72, skillOverlap: 68, workloadCapacity: 32, historicalPerformance: 85, proficiencyDepth: 74, reasons: ['AWS Expert (5/5)', 'Docker expertise', 'Limited Node.js experience'] },
 ];
 
 export const notifications: Notification[] = [
   { id: 'n1', type: 'task_assigned', title: 'New Task Assigned', message: 'You\'ve been assigned "Write unit tests for auth module"', read: false, createdAt: '2026-09-27T14:30:00Z', href: '/tasks' },
-  { id: 'n2', type: 'effort_approved', title: 'Effort Approved', message: 'Your timesheet for Sept 23-24 has been approved by Alex Rivera', read: false, createdAt: '2026-09-27T10:00:00Z', href: '/effort' },
+  { id: 'n2', type: 'effort_approved', title: 'Effort Approved', message: 'Your timesheet for Sept 23-24 has been approved by Varun D', read: false, createdAt: '2026-09-27T10:00:00Z', href: '/effort' },
   { id: 'n3', type: 'skill_suggestion', title: 'New Skill Suggestion', message: 'AI detected Docker usage in recent tasks — add to your profile?', read: true, createdAt: '2026-09-26T16:00:00Z', href: '/skills' },
   { id: 'n4', type: 'deadline_reminder', title: 'Deadline Tomorrow', message: '"Implement skill radar chart" is due tomorrow', read: true, createdAt: '2026-09-28T09:00:00Z', href: '/tasks' },
 ];
@@ -260,24 +260,24 @@ export const velocityData = [
 ];
 
 export const burnoutTrendData = [
-  { week: 'W36', sarah: 22, marcus: 55, priya: 12, david: 28, alex: 42 },
-  { week: 'W37', sarah: 25, marcus: 60, priya: 15, david: 32, alex: 45 },
-  { week: 'W38', sarah: 30, marcus: 65, priya: 14, david: 30, alex: 48 },
-  { week: 'W39', sarah: 28, marcus: 70, priya: 16, david: 33, alex: 50 },
-  { week: 'W40', sarah: 28, marcus: 74, priya: 15, david: 35, alex: 52 },
+  { week: 'W36', aryan: 22, marcus: 55, priya: 12, david: 28, varun: 42 },
+  { week: 'W37', aryan: 25, marcus: 60, priya: 15, david: 32, varun: 45 },
+  { week: 'W38', aryan: 30, marcus: 65, priya: 14, david: 30, varun: 48 },
+  { week: 'W39', aryan: 28, marcus: 70, priya: 16, david: 33, varun: 50 },
+  { week: 'W40', aryan: 28, marcus: 74, priya: 15, david: 35, varun: 52 },
 ];
 
 export const workloadData = [
-  { name: 'Sarah Chen', utilization: 72, hours: 38, capacity: 40 },
+  { name: 'Aryan Singh', utilization: 72, hours: 38, capacity: 40 },
   { name: 'Marcus Johnson', utilization: 93, hours: 51, capacity: 40 },
   { name: 'Priya Patel', utilization: 45, hours: 28, capacity: 40 },
   { name: 'David Kim', utilization: 68, hours: 36, capacity: 40 },
-  { name: 'Alex Rivera', utilization: 85, hours: 45, capacity: 40 },
+  { name: 'Varun D', utilization: 85, hours: 45, capacity: 40 },
 ];
 
 // Skill heatmap: team members x skills
 export const skillHeatmapData = {
-  members: ['Sarah', 'Marcus', 'Priya', 'David', 'Alex'],
+  members: ['Aryan', 'Marcus', 'Priya', 'David', 'Alex'],
   skills: ['React', 'Node.js', 'TypeScript', 'AWS', 'Docker', 'PostgreSQL', 'Python', 'System Design'],
   matrix: [
     [5, 4, 4, 2, 1, 3, 1, 3], // Sarah
