@@ -2,14 +2,15 @@ import nodemailer from 'nodemailer'
 
 const configured = !!(process.env.EMAIL_HOST && process.env.EMAIL_USER && process.env.EMAIL_PASS)
 
+// Strip spaces from app password (Gmail app passwords are shown with spaces but used without)
+const emailPass = (process.env.EMAIL_PASS || '').replace(/\s/g, '')
+
 const transporter = configured
   ? nodemailer.createTransport({
-      host: process.env.EMAIL_HOST,
-      port: Number(process.env.EMAIL_PORT) || 587,
-      secure: false,
+      service: 'gmail',
       auth: {
         user: process.env.EMAIL_USER,
-        pass: process.env.EMAIL_PASS,
+        pass: emailPass,
       },
     })
   : null
@@ -26,10 +27,16 @@ export async function sendEmail(opts: EmailOptions): Promise<void> {
     console.log(`[EMAIL] Body: ${opts.html.replace(/<[^>]+>/g, '')}`)
     return
   }
-  await transporter.sendMail({
-    from: process.env.EMAIL_FROM || 'SkillForge <noreply@skillforge.io>',
-    ...opts,
-  })
+  try {
+    await transporter.sendMail({
+      from: process.env.EMAIL_FROM || 'SkillForge <noreply@skillforge.io>',
+      ...opts,
+    })
+    console.log(`[EMAIL SENT] To: ${opts.to} | Subject: ${opts.subject}`)
+  } catch (err) {
+    console.error('[EMAIL ERROR]', err)
+    // Don't throw — email failure should not break the main operation
+  }
 }
 
 export function registrationApprovedEmail(firstName: string, email: string): EmailOptions {
