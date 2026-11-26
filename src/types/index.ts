@@ -66,6 +66,7 @@ export interface Task {
   assignedToName?: string;
   createdBy: string;
   estimatedHours: number;
+  startDate?: string;
   loggedHours: number;
   deadline: string;
   requiredSkills: { skillId: string; skillName: string; minProficiency: ProficiencyLevel; importance: 'must_have' | 'nice_to_have' }[];
@@ -129,6 +130,16 @@ export interface SkillMatchCandidate {
   proficiencyDepth: number;
 }
 
+export interface CapacityInfo {
+  committedHours: number;
+  loggedHoursThisWeek: number;
+  weeklyCapacity: number;
+  availableHours: number;
+  utilization: number;
+  overAllocated: boolean;
+  activeTasks: number;
+}
+
 export interface TeamMember {
   id: string;
   name: string;
@@ -145,10 +156,18 @@ export interface TeamMember {
 
 export interface Notification {
   id: string;
-  type: 'task_assigned' | 'effort_approved' | 'burnout_alert' | 'skill_suggestion' | 'deadline_reminder';
+  type: 'task_assigned' | 'effort_approved' | 'burnout_alert' | 'skill_suggestion' | 'deadline_reminder' | 'task_overdue';
   title: string;
   message: string;
   read: boolean;
   createdAt: string;
   href?: string;
+}
+
+export interface OrgPolicy {
+  id: string;
+  key: string;
+  value: string;
+  label: string;
+  updatedAt: string;
 }

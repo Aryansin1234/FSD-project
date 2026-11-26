@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server'
 import { getSession } from '@/lib/session'
 import { prisma } from '@/lib/prisma'
+import { getUserCapacity } from '@/lib/capacity'
 
 function isoWeekLabel(date: Date): string {
   const d = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()))
@@ -46,7 +47,6 @@ export async function GET() {
     })
     teamIds = [session.userId, ...reports.map(r => r.id)]
   } else {
-    // employee: same-manager teammates + self
     const teammates = requestingUser.managerId
       ? await prisma.user.findMany({
           where: { managerId: requestingUser.managerId, id: { not: session.userId } },
@@ -61,7 +61,7 @@ export async function GET() {
     select: { id: true, firstName: true, lastName: true, role: true },
   })
 
-  // ── Workload: sum effort hours for current ISO week ──────────────────────
+  // ── Workload: logged hours this week + committed (planned) hours ─────────
   const weekStart = getWeekStart(new Date())
   const weekEnd = new Date(weekStart)
   weekEnd.setDate(weekEnd.getDate() + 6)
@@ -74,18 +74,37 @@ export async function GET() {
     select: { userId: true, hours: true },
   })
 
-  const hoursByUser: Record<string, number> = {}
+  const loggedByUser: Record<string, number> = {}
   for (const log of effortThisWeek) {
-    hoursByUser[log.userId] = (hoursByUser[log.userId] ?? 0) + Number(log.hours)
+    loggedByUser[log.userId] = (loggedByUser[log.userId] ?? 0) + Number(log.hours)
+  }
+
+  // Committed hours: sum of estimatedHours on active (non-completed) tasks
+  const activeTasks = await prisma.task.findMany({
+    where: {
+      assignedToId: { in: teamIds },
+      status: { in: ['assigned', 'in_progress', 'review'] },
+    },
+    select: { assignedToId: true, estimatedHours: true },
+  })
+
+  const committedByUser: Record<string, number> = {}
+  for (const t of activeTasks) {
+    if (t.assignedToId) {
+      committedByUser[t.assignedToId] = (committedByUser[t.assignedToId] ?? 0) + Number(t.estimatedHours ?? 0)
+    }
   }
 
   const workload = teamMembers.map(m => {
-    const hours = Math.round((hoursByUser[m.id] ?? 0) * 10) / 10
-    const utilization = Math.round((hours / 40) * 100)
-    return { name: `${m.firstName} ${m.lastName}`, hours, utilization, capacity: 40 }
+    const logged    = Math.round((loggedByUser[m.id] ?? 0) * 10) / 10
+    const committed = Math.round((committedByUser[m.id] ?? 0) * 10) / 10
+    // Utilization uses whichever is higher: what's been logged vs what's planned
+    const effective = Math.max(logged, committed)
+    const utilization = Math.round((effective / 40) * 100)
+    return { name: `${m.firstName} ${m.lastName}`, hours: logged, committed, utilization, capacity: 40 }
   })
 
-  // ── Velocity: completed tasks per ISO week for last 6 weeks ─────────────
+  // ── Velocity ─────────────────────────────────────────────────────────────
   const sixWeekStarts = getLastNWeekStarts(6)
   const sixWeeksAgo = sixWeekStarts[0]
 
@@ -123,7 +142,7 @@ export async function GET() {
     return { week: label, completed: completedByWeek[label] ?? 0, planned: plannedByWeek[label] ?? 0 }
   })
 
-  // ── Burnout snapshots: latest per team member ────────────────────────────
+  // ── Burnout snapshots ─────────────────────────────────────────────────────
   const latestSnapshots = await prisma.burnoutSnapshot.findMany({
     where: { userId: { in: teamIds } },
     orderBy: { weekStart: 'desc' },
@@ -146,7 +165,7 @@ export async function GET() {
     })
   }
 
-  // ── Burnout trend: last 5 weeks ──────────────────────────────────────────
+  // ── Burnout trend ─────────────────────────────────────────────────────────
   const fiveWeekStarts = getLastNWeekStarts(5)
   const fiveWeeksAgo = fiveWeekStarts[0]
 
@@ -173,7 +192,7 @@ export async function GET() {
 
   const burnoutTrend = Object.entries(trendMap).map(([week, scores]) => ({ week, ...scores }))
 
-  // ── Skill heatmap: top 8 skills by usage across team ────────────────────
+  // ── Skill heatmap ─────────────────────────────────────────────────────────
   const userSkills = await prisma.userSkill.findMany({
     where: { userId: { in: teamIds } },
     include: { skill: { select: { id: true, name: true } } },
@@ -201,14 +220,14 @@ export async function GET() {
   }
 
   const heatmapMembers = teamMembers.map(m => m.firstName)
-  const heatmapSkills = top8SkillIds.map(id => skillNames[id] ?? id)
-  const matrix = teamMembers.map(m =>
+  const heatmapSkills  = top8SkillIds.map(id => skillNames[id] ?? id)
+  const matrix         = teamMembers.map(m =>
     top8SkillIds.map(skillId => proficiencyMap[m.id]?.[skillId] ?? 0)
   )
 
   const skillHeatmap = { members: heatmapMembers, skills: heatmapSkills, matrix }
 
-  // ── KPIs ─────────────────────────────────────────────────────────────────
+  // ── KPIs ──────────────────────────────────────────────────────────────────
   const effortLogsThisWeek = await prisma.effortLog.findMany({
     where: {
       userId: { in: teamIds },
@@ -217,16 +236,18 @@ export async function GET() {
     select: { status: true },
   })
 
-  const totalLogs = effortLogsThisWeek.length
+  const totalLogs    = effortLogsThisWeek.length
   const compliantLogs = effortLogsThisWeek.filter(l => l.status === 'approved' || l.status === 'submitted').length
   const effortCompliance = totalLogs > 0 ? Math.round((compliantLogs / totalLogs) * 100) : 0
+  const teamUtilization  = workload.length > 0
+    ? Math.round(workload.reduce((sum, w) => sum + w.utilization, 0) / workload.length)
+    : 0
 
-  const teamUtilization =
-    workload.length > 0
-      ? Math.round(workload.reduce((sum, w) => sum + w.utilization, 0) / workload.length)
-      : 0
+  // Over-allocation count (members with committed > capacity)
+  const capacityResults = await Promise.all(teamIds.map(uid => getUserCapacity(uid)))
+  const overAllocatedCount = capacityResults.filter(c => c.overAllocated).length
 
-  const kpis = { effortCompliance, teamUtilization, matchAcceptance: 0, timeToAssign: 0 }
+  const kpis = { effortCompliance, teamUtilization, matchAcceptance: 0, timeToAssign: 0, overAllocatedCount }
 
   return NextResponse.json({
     workload,

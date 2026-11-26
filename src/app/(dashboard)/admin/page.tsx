@@ -223,6 +223,104 @@ function EditUserModal({
   );
 }
 
+// ── Settings Tab ─────────────────────────────────────────────────────────────
+
+function SettingsTab() {
+  interface PolicyRow { id?: string; key: string; value: string; label: string; updatedAt?: string }
+  const [policies, setPolicies] = useState<PolicyRow[]>([])
+  const [editing, setEditing]   = useState<string | null>(null)
+  const [editVal, setEditVal]   = useState('')
+  const [saving,  setSaving]    = useState(false)
+
+  useEffect(() => {
+    fetch('/api/org-policies').then(r => r.json()).then(setPolicies).catch(() => {})
+  }, [])
+
+  const startEdit = (p: PolicyRow) => { setEditing(p.key); setEditVal(p.value) }
+  const cancelEdit = () => { setEditing(null); setEditVal('') }
+
+  const saveEdit = async (key: string) => {
+    setSaving(true)
+    try {
+      const res = await fetch('/api/org-policies', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ key, value: editVal }),
+      })
+      if (res.ok) {
+        setPolicies(prev => prev.map(p => p.key === key ? { ...p, value: editVal } : p))
+        setEditing(null)
+      }
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const STATIC_SETTINGS = [
+    { title: 'Registration Flow',     desc: 'New employees require manager approval',    value: 'Enabled',           icon: '✅' },
+    { title: 'Email Notifications',   desc: 'Approval/task/effort events trigger emails', value: 'Console mode (dev)', icon: '📧' },
+    { title: 'Session Duration',      desc: 'HMAC-SHA256 signed cookie lifetime',         value: '7 days',            icon: '🔐' },
+    { title: 'Burnout Alert Trigger', desc: 'Risk score that triggers manager notification', value: '60 / 100',       icon: '🔥' },
+  ]
+
+  return (
+    <div className="space-y-6 max-w-2xl">
+      {/* Editable org policies */}
+      <div>
+        <h3 className="text-sm font-semibold mb-3 text-foreground">Workforce Policies</h3>
+        <div className="space-y-3">
+          {policies.map(p => (
+            <div key={p.key} className="flex items-center gap-4 p-4 bg-card border border-border rounded-2xl">
+              <span className="text-xl flex-shrink-0">⚙️</span>
+              <div className="flex-1">
+                <div className="font-medium text-sm">{p.label}</div>
+                <div className="text-[11px] text-muted-foreground mt-0.5 font-mono">{p.key}</div>
+              </div>
+              {editing === p.key ? (
+                <div className="flex items-center gap-2">
+                  <input
+                    type="number" value={editVal} onChange={e => setEditVal(e.target.value)}
+                    className="w-20 p-1.5 text-sm border border-border rounded-lg bg-background focus:outline-none focus:ring-2 focus:ring-primary/30"
+                  />
+                  <Button size="sm" disabled={saving} onClick={() => saveEdit(p.key)}
+                    style={{ background: 'linear-gradient(135deg,#6366f1,#8b5cf6)' }} className="text-white text-xs px-2 h-7">
+                    {saving ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Save'}
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={cancelEdit} className="text-xs px-2 h-7">✕</Button>
+                </div>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-semibold text-foreground">{p.value}</span>
+                  <button onClick={() => startEdit(p)} className="text-muted-foreground hover:text-indigo-500 transition-colors">
+                    <Pencil className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Read-only system settings */}
+      <div>
+        <h3 className="text-sm font-semibold mb-3 text-foreground">System Settings</h3>
+        <div className="space-y-3">
+          {STATIC_SETTINGS.map(s => (
+            <div key={s.title} className="flex items-center gap-4 p-4 bg-card border border-border rounded-2xl">
+              <span className="text-xl flex-shrink-0">{s.icon}</span>
+              <div className="flex-1">
+                <div className="font-medium text-sm">{s.title}</div>
+                <div className="text-xs text-muted-foreground mt-0.5">{s.desc}</div>
+              </div>
+              <div className="text-sm font-medium text-foreground">{s.value}</div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 // ── Page ──────────────────────────────────────────────────────────────────────
 
 export default function AdminPage() {
@@ -411,9 +509,7 @@ export default function AdminPage() {
     { id: 'skills',  label: 'Skills',   icon: Zap      },
     { id: 'audit',   label: 'Audit',    icon: Shield   },
     { id: 'settings',label: 'Settings', icon: Settings },
-  ];
-
-  const visibleSkills = skills.filter(s =>
+  ];  const visibleSkills = skills.filter(s =>
     s.name.toLowerCase().includes(skillSearch.toLowerCase()) &&
     (!skillCatFilter || s.category === skillCatFilter)
   );
@@ -782,31 +878,7 @@ export default function AdminPage() {
         )}
 
         {/* ── SETTINGS TAB ─────────────────────────────────────────────── */}
-        {tab === 'settings' && (
-          <div className="space-y-4 max-w-2xl">
-            <p className="text-sm text-muted-foreground">
-              These values are enforced in the application logic. Contact the system administrator to change them via environment variables or database config.
-            </p>
-            {[
-              { title: 'Effort Entry Window',   desc: 'Max days ahead an employee can log effort', value: '2 days',       icon: '📅' },
-              { title: 'Weekly Hours Target',   desc: 'Default capacity per employee per week',    value: '40 hours',     icon: '⏱️' },
-              { title: 'Overtime Threshold',    desc: 'Hours per week above which burnout risk rises', value: '45 hours', icon: '⚠️' },
-              { title: 'Burnout Alert Trigger', desc: 'Risk score that triggers manager notification', value: '60/100',  icon: '🔥' },
-              { title: 'Registration Flow',     desc: 'New employees require manager approval',    value: 'Enabled',      icon: '✅' },
-              { title: 'Email Notifications',   desc: 'Approval/task/effort events trigger emails', value: 'Console mode (dev)', icon: '📧' },
-              { title: 'Session Duration',      desc: 'HMAC-SHA256 signed cookie lifetime',        value: '7 days',       icon: '🔐' },
-            ].map(s => (
-              <div key={s.title} className="flex items-center gap-4 p-4 bg-card border border-border rounded-2xl">
-                <span className="text-xl flex-shrink-0">{s.icon}</span>
-                <div className="flex-1">
-                  <div className="font-medium text-sm">{s.title}</div>
-                  <div className="text-xs text-muted-foreground mt-0.5">{s.desc}</div>
-                </div>
-                <div className="text-sm font-medium text-foreground">{s.value}</div>
-              </div>
-            ))}
-          </div>
-        )}
+        {tab === 'settings' && <SettingsTab />}
       </div>
 
       {/* ── Edit User Modal ────────────────────────────────────────────── */}

@@ -4,7 +4,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { useSimRefresh } from '@/hooks/useSimRefresh';
 import {
   Plus, Search, Calendar, X, Loader2,
-  CheckCircle2, Pencil, Trash2
+  CheckCircle2, Pencil, Trash2, AlertTriangle, Clock
 } from 'lucide-react';
 import {
   DndContext, DragOverlay, useDraggable, useDroppable,
@@ -24,6 +24,7 @@ interface Task {
   title: string;
   status: TaskStatus;
   priority: TaskPriority;
+  startDate?: string | null;
   deadline?: string | null;
   estimatedHours?: number | null;
   description?: string | null;
@@ -39,6 +40,11 @@ interface Task {
 interface User { id: string; firstName: string; lastName: string; role: string; }
 interface Project { id: string; name: string; }
 interface Skill { id: string; name: string; }
+interface UserCapacity {
+  committedHours: number; availableHours: number; weeklyCapacity: number;
+  utilization: number; overAllocated: boolean; activeTasks: number;
+  loggedHoursThisWeek: number;
+}
 
 const COLUMNS: { id: TaskStatus; label: string; color: string }[] = [
   { id: 'open', label: 'Open', color: 'text-muted-foreground' },
@@ -223,14 +229,16 @@ export default function TasksPage() {
   const [view, setView] = useState<'kanban' | 'list'>('kanban');
   const [showCreate, setShowCreate] = useState(false);
   const [assignDialog, setAssignDialog] = useState<Task | null>(null);
+  const [assignCapacity, setAssignCapacity] = useState<Record<string, UserCapacity>>({});
+  const [capacityLoading, setCapacityLoading] = useState(false);
   const [createLoading, setCreateLoading] = useState(false);
   const [newTask, setNewTask] = useState({
-    title: '', description: '', projectId: '', priority: 'medium', deadline: '',
+    title: '', description: '', projectId: '', priority: 'medium', startDate: '', deadline: '',
     estimatedHours: '', assignedToId: '', skillIds: [] as string[],
   });
 
   const [editTask,      setEditTask]      = useState<Task | null>(null);
-  const [editForm,      setEditForm]      = useState({ title: '', description: '', priority: 'medium', deadline: '', estimatedHours: '' });
+  const [editForm,      setEditForm]      = useState({ title: '', description: '', priority: 'medium', startDate: '', deadline: '', estimatedHours: '' });
   const [editLoading,   setEditLoading]   = useState(false);
   const [deleteTaskId,  setDeleteTaskId]  = useState<string | null>(null);
   const [deleteLoading, setDeleteLoading] = useState(false);
@@ -308,7 +316,7 @@ export default function TasksPage() {
       });
       if (res.ok) {
         setShowCreate(false);
-        setNewTask({ title: '', description: '', projectId: '', priority: 'medium', deadline: '', estimatedHours: '', assignedToId: '', skillIds: [] });
+        setNewTask({ title: '', description: '', projectId: '', priority: 'medium', startDate: '', deadline: '', estimatedHours: '', assignedToId: '', skillIds: [] });
         await fetchAll();
       }
     } finally {
@@ -324,15 +332,34 @@ export default function TasksPage() {
       body: JSON.stringify({ assignedToId: userId }),
     });
     setAssignDialog(null);
+    setAssignCapacity({});
     await fetchAll();
   };
+
+  // Load capacity for all employees when assign dialog opens
+  const openAssignDialog = useCallback(async (task: Task) => {
+    setAssignDialog(task);
+    setCapacityLoading(true);
+    try {
+      const employees = users.filter(u => u.role === 'employee');
+      const results = await Promise.all(
+        employees.map(u => fetch(`/api/users/${u.id}/availability`).then(r => r.json()))
+      );
+      const map: Record<string, UserCapacity> = {};
+      results.forEach((r, i) => { if (r.userId) map[r.userId] = r; });
+      setAssignCapacity(map);
+    } finally {
+      setCapacityLoading(false);
+    }
+  }, [users]);
 
   const openEdit = (task: Task) => {
     setEditForm({
       title:          task.title,
       description:    task.description || '',
       priority:       task.priority,
-      deadline:       task.deadline ? task.deadline.split('T')[0] : '',
+      startDate:      task.startDate  ? task.startDate.split('T')[0]  : '',
+      deadline:       task.deadline   ? task.deadline.split('T')[0]   : '',
       estimatedHours: task.estimatedHours ? String(task.estimatedHours) : '',
     });
     setEditTask(task);
@@ -430,7 +457,7 @@ export default function TasksPage() {
                   <KanbanColumn
                     column={col}
                     tasks={filtered.filter(t => t.status === col.id)}
-                    onAssign={setAssignDialog}
+                    onAssign={openAssignDialog}
                     isManager={!!isManager}
                     onEdit={openEdit}
                     onDelete={(id) => setDeleteTaskId(id)}
@@ -565,16 +592,21 @@ export default function TasksPage() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
+                  <label className="text-sm text-muted-foreground block mb-1">Start Date</label>
+                  <input type="date" value={newTask.startDate} onChange={e => setNewTask(p => ({ ...p, startDate: e.target.value }))}
+                    className="w-full p-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none" />
+                </div>
+                <div>
                   <label className="text-sm text-muted-foreground block mb-1">Deadline</label>
                   <input type="date" value={newTask.deadline} onChange={e => setNewTask(p => ({ ...p, deadline: e.target.value }))}
                     className="w-full p-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none" />
                 </div>
-                <div>
+              </div>
+              <div>
                   <label className="text-sm text-muted-foreground block mb-1">Est. Hours</label>
                   <input type="number" value={newTask.estimatedHours} onChange={e => setNewTask(p => ({ ...p, estimatedHours: e.target.value }))}
                     className="w-full p-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none"
                     placeholder="0" min="0" step="0.5" />
-                </div>
               </div>
 
               {/* Assign To — managers only */}
@@ -657,16 +689,23 @@ export default function TasksPage() {
                   />
                 </div>
                 <div>
+                  <label className="text-sm text-muted-foreground block mb-1">Est. Hours</label>
+                  <input type="number" value={editForm.estimatedHours} onChange={e => setEditForm(p => ({ ...p, estimatedHours: e.target.value }))}
+                    className="w-full p-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none"
+                    placeholder="0" min="0" step="0.5" />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-sm text-muted-foreground block mb-1">Start Date</label>
+                  <input type="date" value={editForm.startDate} onChange={e => setEditForm(p => ({ ...p, startDate: e.target.value }))}
+                    className="w-full p-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none" />
+                </div>
+                <div>
                   <label className="text-sm text-muted-foreground block mb-1">Deadline</label>
                   <input type="date" value={editForm.deadline} onChange={e => setEditForm(p => ({ ...p, deadline: e.target.value }))}
                     className="w-full p-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none" />
                 </div>
-              </div>
-              <div>
-                <label className="text-sm text-muted-foreground block mb-1">Est. Hours</label>
-                <input type="number" value={editForm.estimatedHours} onChange={e => setEditForm(p => ({ ...p, estimatedHours: e.target.value }))}
-                  className="w-full p-2.5 text-sm border border-border rounded-xl bg-background focus:outline-none"
-                  placeholder="0" min="0" step="0.5" />
               </div>
               <div className="flex gap-3 pt-2">
                 <Button type="button" variant="outline" className="flex-1" onClick={() => setEditTask(null)}>Cancel</Button>
@@ -713,24 +752,63 @@ export default function TasksPage() {
           <div className="bg-card border border-border rounded-2xl p-6 w-full max-w-sm shadow-2xl">
             <div className="flex items-center justify-between mb-4">
               <h2 className="font-semibold">Assign Task</h2>
-              <button onClick={() => setAssignDialog(null)} className="text-muted-foreground hover:text-foreground">
+              <button onClick={() => { setAssignDialog(null); setAssignCapacity({}); }} className="text-muted-foreground hover:text-foreground">
                 <X className="w-5 h-5" />
               </button>
             </div>
             <div className="text-sm text-muted-foreground mb-4 font-medium line-clamp-2">{assignDialog.title}</div>
-            <div className="space-y-2 max-h-64 overflow-y-auto">
-              {users.filter(u => u.role === 'employee').map(u => (
-                <button key={u.id} onClick={() => handleAssign(u.id)}
-                  className="w-full flex items-center gap-3 p-3 rounded-xl border border-border hover:border-indigo-500/30 hover:bg-indigo-500/5 transition-all text-left">
-                  <div className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white flex-shrink-0"
-                    style={{ background: 'linear-gradient(135deg, #6366f1, #8b5cf6)' }}>
-                    {u.firstName[0]}{u.lastName[0]}
-                  </div>
-                  <div className="text-sm font-medium">{u.firstName} {u.lastName}</div>
-                </button>
-              ))}
+            {capacityLoading && (
+              <div className="flex items-center justify-center py-4 text-muted-foreground text-xs gap-1.5">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" /> Loading capacity...
+              </div>
+            )}
+            <div className="space-y-2 max-h-72 overflow-y-auto">
+              {users.filter(u => u.role === 'employee').map(u => {
+                const cap = assignCapacity[u.id];
+                const isOver = cap?.overAllocated;
+                const utilPct = cap ? Math.min(cap.utilization, 100) : 0;
+                return (
+                  <button key={u.id} onClick={() => handleAssign(u.id)}
+                    className={cn(
+                      'w-full flex flex-col gap-1.5 p-3 rounded-xl border transition-all text-left',
+                      isOver
+                        ? 'border-orange-500/30 bg-orange-500/5 hover:border-orange-500/50'
+                        : 'border-border hover:border-indigo-500/30 hover:bg-indigo-500/5'
+                    )}>
+                    <div className="flex items-center gap-2">
+                      <div className="w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold text-white flex-shrink-0"
+                        style={{ background: isOver ? 'linear-gradient(135deg, #f97316, #ef4444)' : 'linear-gradient(135deg, #6366f1, #8b5cf6)' }}>
+                        {u.firstName[0]}{u.lastName[0]}
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="text-sm font-medium flex items-center gap-1.5">
+                          {u.firstName} {u.lastName}
+                          {isOver && <AlertTriangle className="w-3 h-3 text-orange-500 flex-shrink-0" />}
+                        </div>
+                        {cap && (
+                          <div className="text-[10px] text-muted-foreground flex items-center gap-1">
+                            <Clock className="w-2.5 h-2.5" />
+                            {cap.committedHours}h committed · {cap.availableHours}h free · {cap.activeTasks} tasks
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    {cap && (
+                      <div className="w-full">
+                        <div className="h-1.5 rounded-full bg-muted overflow-hidden">
+                          <div
+                            className={cn('h-full rounded-full transition-all', isOver ? 'bg-orange-500' : utilPct > 75 ? 'bg-amber-500' : 'bg-emerald-500')}
+                            style={{ width: `${utilPct}%` }}
+                          />
+                        </div>
+                        <div className="text-[10px] text-muted-foreground mt-0.5 text-right">{utilPct}% utilized</div>
+                      </div>
+                    )}
+                  </button>
+                );
+              })}
             </div>
-            <Button variant="outline" className="w-full mt-3 text-xs" onClick={() => setAssignDialog(null)}>Cancel</Button>
+            <Button variant="outline" className="w-full mt-3 text-xs" onClick={() => { setAssignDialog(null); setAssignCapacity({}); }}>Cancel</Button>
           </div>
         </div>
       )}

@@ -523,6 +523,21 @@ async function main() {
 
   console.log('  Audit logs seeded.')
 
+  // ── Org Policies ─────────────────────────────────────────────────────────
+  const policies = [
+    { key: 'weekly_capacity_hours', value: '40', label: 'Weekly Capacity (hours)' },
+    { key: 'max_daily_hours',       value: '10', label: 'Max Daily Hours' },
+    { key: 'effort_future_days',    value: '2',  label: 'Effort Future Entry Window (days)' },
+  ]
+  for (const p of policies) {
+    await prisma.orgPolicy.upsert({
+      where: { key: p.key },
+      update: { value: p.value, label: p.label },
+      create: p,
+    })
+  }
+  console.log('  Org policies seeded.')
+
   console.log('\nDatabase seeded successfully.')
   console.log('\nDemo accounts (password: demo1234):')
   console.log('  aryan.singh@skillforge.io    — Employee')

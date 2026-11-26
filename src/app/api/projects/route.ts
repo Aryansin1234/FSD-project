@@ -5,6 +5,7 @@ import { prisma } from '@/lib/prisma'
 function computeHealth(project: {
   status: string; startDate: Date | null; endDate: Date | null;
   tasksTotal: number; tasksCompleted: number;
+  memberOverAllocated?: boolean;
 }): 'on_track' | 'at_risk' | 'delayed' {
   if (['completed', 'planning', 'archived'].includes(project.status)) return 'on_track'
   if (!project.endDate) return 'on_track'
@@ -17,15 +18,28 @@ function computeHealth(project: {
   const expected = elapsedDays / totalDays
   const actual   = project.tasksTotal > 0 ? project.tasksCompleted / project.tasksTotal : 0
   if (actual < expected - 0.15) return 'at_risk'
+  // Over-allocated team members signal pipeline risk even if progress looks fine today
+  if (project.memberOverAllocated) return 'at_risk'
   return 'on_track'
 }
 
-function enrichProject(p: Awaited<ReturnType<typeof fetchRaw>>[number]) {
+function enrichProject(
+  p: Awaited<ReturnType<typeof fetchRaw>>[number],
+  committedByUser: Record<string, number> = {},
+  weeklyCapacity = 40
+) {
   const tasksTotal     = p.tasks.length
   const tasksCompleted = p.tasks.filter(t => t.status === 'completed').length
   const inProgress     = p.tasks.filter(t => t.status === 'in_progress').length
   const teamSize       = p.members.length
-  const health         = computeHealth({ status: p.status, startDate: p.startDate, endDate: p.endDate, tasksTotal, tasksCompleted })
+
+  // Check if any project member is over-allocated across all their active tasks
+  const memberOverAllocated = p.members.some(m => (committedByUser[m.userId] ?? 0) >= weeklyCapacity)
+
+  const health = computeHealth({
+    status: p.status, startDate: p.startDate, endDate: p.endDate,
+    tasksTotal, tasksCompleted, memberOverAllocated,
+  })
   return {
     id: p.id, name: p.name, description: p.description,
     status: p.status, startDate: p.startDate, endDate: p.endDate,
@@ -36,7 +50,7 @@ function enrichProject(p: Awaited<ReturnType<typeof fetchRaw>>[number]) {
       lastName:  m.user.lastName,
       role:      m.user.role,
     })),
-    tasksTotal, tasksCompleted, inProgress, teamSize, health,
+    tasksTotal, tasksCompleted, inProgress, teamSize, health, memberOverAllocated,
   }
 }
 
@@ -55,7 +69,27 @@ export async function GET() {
   const session = await getSession()
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
   const raw = await fetchRaw()
-  return NextResponse.json(raw.map(enrichProject))
+
+  // Batch-load committed hours per member across all active tasks
+  const allMemberIds = [...new Set(raw.flatMap(p => p.members.map(m => m.userId)))]
+  const activeTasks = allMemberIds.length > 0
+    ? await prisma.task.findMany({
+        where: {
+          assignedToId: { in: allMemberIds },
+          status: { in: ['assigned', 'in_progress', 'review'] },
+        },
+        select: { assignedToId: true, estimatedHours: true },
+      })
+    : []
+
+  const committedByUser: Record<string, number> = {}
+  for (const t of activeTasks) {
+    if (t.assignedToId) {
+      committedByUser[t.assignedToId] = (committedByUser[t.assignedToId] ?? 0) + Number(t.estimatedHours ?? 0)
+    }
+  }
+
+  return NextResponse.json(raw.map(p => enrichProject(p, committedByUser)))
 }
 
 const ALLOWED_ROLES = ['manager', 'admin', 'executive']

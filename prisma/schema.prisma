@@ -83,6 +83,7 @@ enum NotificationType {
   burnout_alert
   skill_suggestion
   deadline_reminder
+  task_overdue
 }
 
 // ─── Models ──────────────────────────────────────────────────────────────────
@@ -133,6 +134,8 @@ model User {
   projectMemberships ProjectMember[]   @relation("ProjectMemberUser")
   auditLogs          AuditLog[]        @relation("AuditActor")
   deptHead           Department[]      @relation("DeptHead")
+  taskAssignmentsGiven    TaskAssignment[] @relation("AssignmentActor")
+  taskAssignmentsReceived TaskAssignment[] @relation("AssignmentUser")
 
   @@index([email])
   @@index([departmentId])
@@ -235,6 +238,7 @@ model Task {
   status         TaskStatus   @default(open)
   priority       TaskPriority @default(medium)
   estimatedHours Decimal?     @db.Decimal(6, 2)
+  startDate      DateTime?    @db.Date
   actualHours    Decimal?     @db.Decimal(6, 2)
   deadline       DateTime?
   createdById    String
@@ -252,6 +256,7 @@ model Task {
 
   requiredSkills TaskRequiredSkill[]
   effortLogs     EffortLog[]
+  taskAssignments TaskAssignment[]
 
   @@index([status])
   @@index([assignedToId])
@@ -270,6 +275,23 @@ model TaskRequiredSkill {
 
   @@unique([taskId, skillId])
   @@map("task_required_skills")
+}
+
+model TaskAssignment {
+  id           String    @id @default(uuid())
+  taskId       String
+  task         Task      @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  assignedToId String
+  assignedTo   User      @relation("AssignmentUser", fields: [assignedToId], references: [id])
+  assignedById String
+  assignedBy   User      @relation("AssignmentActor", fields: [assignedById], references: [id])
+  assignedAt   DateTime  @default(now())
+  unassignedAt DateTime?
+  note         String?
+
+  @@index([taskId])
+  @@index([assignedToId])
+  @@map("task_assignments")
 }
 
 model EffortLog {
@@ -337,4 +359,15 @@ model AuditLog {
   @@index([entityType, entityId])
   @@index([actorId, createdAt])
   @@map("audit_logs")
+}
+
+model OrgPolicy {
+  id        String   @id @default(uuid())
+  key       String   @unique @db.VarChar(100)
+  value     String   @db.VarChar(500)
+  label     String   @db.VarChar(200)
+  updatedBy String?
+  updatedAt DateTime @updatedAt
+
+  @@map("org_policies")
 }

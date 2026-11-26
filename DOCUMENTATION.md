@@ -3,6 +3,8 @@
 > **Full-stack workforce skills management platform**  
 > Next.js 16 · TypeScript · PostgreSQL · Prisma 7 · HMAC-SHA256 Auth
 
+**GitHub Repository:** [https://github.com/Aryansin1234/FSD-project](https://github.com/Aryansin1234/FSD-project)
+
 ---
 
 ## Table of Contents
@@ -292,6 +294,45 @@ model ProjectMember {
 
 Cascades ensure that deleting a project removes its `ProjectMember` rows automatically.
 
+### `task_assignments` Table *(new — migration `add_capacity_tracking`)*
+
+Tracks the full assignment history of every task. Each row represents one assignment period — `unassignedAt` is null while the assignment is active and filled when the task is reassigned or completed.
+
+```prisma
+model TaskAssignment {
+  id           String    @id @default(uuid())
+  taskId       String
+  assignedToId String
+  assignedById String
+  assignedAt   DateTime  @default(now())
+  unassignedAt DateTime?
+  note         String?
+}
+```
+
+This table enables:
+- Full audit trail of who was assigned a task and when
+- Detecting high-churn tasks (frequently reassigned) as a burnout signal
+- Accurate capacity-blocking: a user's timeline is locked for the duration of each active assignment
+
+### `org_policies` Table *(new — migration `add_capacity_tracking`)*
+
+Stores organisation-wide configurable thresholds. Admins edit these live from the Admin → Settings tab; they drive server-side validation logic.
+
+```prisma
+model OrgPolicy {
+  key   String  @unique   -- e.g. 'weekly_capacity_hours'
+  value String            -- e.g. '40'
+  label String            -- human-readable label shown in the UI
+}
+```
+
+| Key | Default | Purpose |
+|-----|---------|---------|
+| `weekly_capacity_hours` | `40` | Max hours per week per employee; used in capacity blocking |
+| `max_daily_hours` | `10` | Cross-task daily effort cap; enforced on effort POST |
+| `effort_future_days` | `2` | How many days ahead an employee can log effort |
+
 ### Enum Types
 
 | Enum | Values |
@@ -304,7 +345,7 @@ Cascades ensure that deleting a project removes its `ProjectMember` rows automat
 | `ProjectStatus` | `planning` · `active` · `on_hold` · `completed` · `archived` |
 | `EffortStatus` | `draft` · `submitted` · `approved` · `rejected` |
 | `BurnoutBand` | `low` · `medium` · `high` · `critical` |
-| `NotificationType` | `task_assigned` · `effort_approved` · `burnout_alert` · `skill_suggestion` · `deadline_reminder` |
+| `NotificationType` | `task_assigned` · `effort_approved` · `burnout_alert` · `skill_suggestion` · `deadline_reminder` · `task_overdue` |
 
 ---
 
@@ -572,17 +613,36 @@ All fields are optional — only provided fields are updated. The old and new va
 | Method | Route | Auth | Description |
 |--------|-------|------|-------------|
 | `GET` | `/api/tasks` | Any | List tasks; `?status=` `?assignedTo=` `?projectId=` |
-| `POST` | `/api/tasks` | Any | Create task; emails assignee if set |
-| `PATCH` | `/api/tasks/[id]` | Any | Update status, assignee, priority, deadline |
+| `POST` | `/api/tasks` | Any | Create task; on assignment: capacity check + audit log + notification |
+| `PATCH` | `/api/tasks/[id]` | Any (assignment: Manager+) | Update status, assignee, priority, startDate, deadline |
 | `DELETE` | `/api/tasks/[id]` | Manager+ | Delete task |
 | `GET` | `/api/tasks/reports` | Any | Counts by status + overdue list |
 
-Task objects include a `createdBy` field:
+**Assignment RBAC:** Only `manager`, `admin`, and `executive` roles may change `assignedToId`. Employees updating other fields (status, notes) are permitted.
+
+**Capacity check on assignment:** When `assignedToId` is set, the API checks the employee's committed hours (sum of `estimatedHours` on all active tasks) against the `weekly_capacity_hours` policy. The response always includes a `capacityWarning` field (`null` when within capacity, a human-readable string when over capacity). Assignment still proceeds — the warning is advisory, not a hard block, letting managers make the final call.
+
+**Assignment side-effects (every assignment write):**
+1. `task_assignments` row created (or previous row closed via `unassignedAt`)
+2. `audit_logs` row written (`action: 'task.assigned'`)
+3. In-app `task_assigned` notification for the new assignee
+4. Email via `taskAssignedEmail`
+
+**Status-change side-effects:**
+- Any status change → `audit_logs` row written (`action: 'task.status_changed'`)
+- Status → `completed` → `task.actualHours` auto-updated from effort logs + skill suggestions fired for the assignee (see §8.2)
+
+Task objects include `startDate`:
 ```json
 {
   "id": "...",
   "title": "Payment Gateway Integration",
   "status": "in_progress",
+  "startDate": "2026-11-25",
+  "deadline": "2026-12-10",
+  "estimatedHours": 24,
+  "actualHours": 8,
+  "capacityWarning": null,
   "createdBy": { "id": "...", "firstName": "Varun", "lastName": "D" },
   "assignedTo": { "id": "...", "firstName": "Arjun", "lastName": "Sharma" }
 }
@@ -603,12 +663,18 @@ Task objects include a `createdBy` field:
 | Method | Route | Auth | Description |
 |--------|-------|------|-------------|
 | `GET` | `/api/effort` | Any | Effort logs for user+week; `?userId=` `?weekStart=YYYY-MM-DD` |
-| `POST` | `/api/effort` | Any | Upsert log on (userId, taskId, date); rejects > today+2 |
+| `POST` | `/api/effort` | Any | Upsert log on (userId, taskId, date); enforces future-date window + daily cap |
 | `POST` | `/api/effort/submit-week` | Any | Set all draft logs for week to `submitted` |
 | `GET` | `/api/effort/pending` | Manager+ | Submitted logs from direct reports |
-| `PATCH` | `/api/effort/[id]/approve` | Manager+ | Set to `approved` + email + audit log + notification |
+| `PATCH` | `/api/effort/[id]/approve` | Manager+ | Set to `approved` + email + audit log + notification + auto-update `task.actualHours` |
 | `PATCH` | `/api/effort/[id]/reject` | Manager+ | Set to `rejected` |
 | `DELETE` | `/api/effort/[id]` | Owner | Delete a **draft** effort log entry (rejected if status ≠ draft) |
+
+**Future-date restriction:** Driven by `effort_future_days` org policy (default 2). Previously hardcoded.
+
+**Daily cross-task cap:** When creating or updating an effort log, the API sums all existing logs for `(userId, date)` across **all tasks**. If `existing_total + new_hours > max_daily_hours` (default 10h from org policy), the request is rejected with a descriptive error.
+
+**`actualHours` auto-update:** When a manager approves an effort log, the API recalculates `SUM(hours WHERE taskId=X AND status='approved')` and writes it to `tasks.actualHours`. This keeps actual vs estimated hours accurate for analytics and project health.
 
 **Log effort request:**
 ```json
@@ -694,16 +760,39 @@ Returns `{ "id": "...", "name": "OpenTelemetry", ... }`. If a skill with the sam
 | `GET` | `/api/simulate` | Any | Simulation status (nextIdx, total, log) |
 | `POST` | `/api/simulate` | Any | Fire next simulation event |
 | `DELETE` | `/api/simulate` | Any | Reset simulation + clean up all sim-created data |
+| `GET` | `/api/users/[id]/availability` | Any | Capacity info for a user: committed hours, logged hours, available hours, utilization % |
+| `GET` | `/api/org-policies` | Any | List all org policies |
+| `PATCH` | `/api/org-policies` | Admin | Update a policy value: `{ key, value }` |
+
+**Analytics workload fix:** `workload` now reports both `hours` (logged this week) and `committed` (sum of `estimatedHours` on active tasks). Utilization uses whichever is higher, so a newly assigned employee who hasn't started logging yet correctly shows as partially allocated.
 
 **Analytics response shape:**
 ```json
 {
-  "workload":  [{ "name": "Aryan Singh", "hours": 38, "utilization": 95, "capacity": 40 }],
+  "workload":  [{ "name": "Aryan Singh", "hours": 38, "committed": 32, "utilization": 95, "capacity": 40 }],
   "velocity":  [{ "week": "W39", "completed": 8, "planned": 10 }],
   "burnoutSnapshots": [{ "userId": "...", "name": "Marcus Johnson", "riskScore": 74, "riskBand": "high" }],
   "burnoutTrend":    [{ "week": "W39", "aryan": 28, "marcus": 74, "priya": 15 }],
   "skillHeatmap":    { "members": ["Aryan","Marcus",...], "skills": ["React","Node.js",...], "matrix": [[5,4,...]] },
-  "kpis":            { "effortCompliance": 87, "teamUtilization": 72, "matchAcceptance": 0, "timeToAssign": 0 }
+  "kpis":            { "effortCompliance": 87, "teamUtilization": 72, "matchAcceptance": 0, "timeToAssign": 0, "overAllocatedCount": 1 }
+}
+```
+
+**`GET /api/users/[id]/availability` response:**
+```json
+{
+  "userId": "...",
+  "name": "Arjun Sharma",
+  "weeklyCapacity": 40,
+  "committedHours": 24,
+  "loggedHoursThisWeek": 18,
+  "availableHours": 16,
+  "utilization": 60,
+  "overAllocated": false,
+  "activeTasks": 2,
+  "activeTaskDetails": [
+    { "id": "...", "title": "Payment Gateway", "status": "in_progress", "estimatedHours": 16, "deadline": "2026-12-10", "priority": "high" }
+  ]
 }
 ```
 
@@ -750,16 +839,18 @@ flowchart TD
 stateDiagram-v2
     direction LR
     [*] --> open : Manager creates task
-    open --> assigned : Manager assigns employee\n(email notification sent)
+    open --> assigned : Manager assigns employee\n(capacity check · email · notification · audit log)
     assigned --> in_progress : Employee starts work\n(drag card on Kanban)
     in_progress --> review : Employee submits for review\n(drag to Review column)
-    review --> completed : Manager approves
+    review --> completed : Manager approves\n(actualHours auto-updated · skill suggestions fired)
     review --> in_progress : Needs rework\n(drag back)
     open --> cancelled : Task cancelled
     in_progress --> cancelled : Task cancelled
     completed --> [*]
     cancelled --> [*]
 ```
+
+**Timeline blocking:** When a task is assigned to an employee, a `task_assignments` record is created immediately. The assignment remains open (`unassignedAt = null`) until the task is completed or reassigned. The capacity helper (`src/lib/capacity.ts`) reads all open `task_assignments` to compute committed hours before allowing new assignments.
 
 **Kanban columns and their `TaskStatus` values:**
 
@@ -773,7 +864,14 @@ stateDiagram-v2
 
 Dragging a card between columns calls `PATCH /api/tasks/[id]` with `{ status: newStatus }`.
 
+**On completion (`status → completed`):**
+1. Open `task_assignments` record closed (`unassignedAt` set to now)
+2. `task.actualHours` recalculated from all effort logs for this task
+3. Required skills not yet in the assignee's profile → `skill_suggestion` notifications created
+
 **Task card footer** shows both **Created By** and **Assigned To** on every card, and list view has separate columns for each. The `createdBy` field is included in all task API responses.
+
+**Start Date field:** Tasks now have an optional `startDate` (alongside `deadline`), giving a full `[start → end]` date range. This enables the capacity system to know *when* an employee is committed. Both fields appear in the create and edit task forms.
 
 ---
 
@@ -963,8 +1061,9 @@ Every significant action writes to `audit_logs`:
 | `user.edited` | `PATCH /api/users/[id]` |
 | `effort.approved` | `PATCH /api/effort/[id]/approve` |
 | `effort.submitted` | Simulation (also written by manual submit) |
-| `task.assigned` | Simulation |
-| `task.status_changed` | Simulation |
+| `task.assigned` | `POST /api/tasks` and `PATCH /api/tasks/[id]` *(now live, not simulation-only)* |
+| `task.status_changed` | `PATCH /api/tasks/[id]` on any status transition |
+| `policy.updated` | `PATCH /api/org-policies` |
 | `user.created` | Seed data |
 | `skill.added` | Seed data |
 
@@ -1057,9 +1156,21 @@ The Admin Panel (`/admin`) is accessible to `admin` and `executive` roles only. 
 | Entity filter | Filter by entity type (user, task, effort, etc.) |
 | CSV export | Downloads filtered log as CSV |
 
-#### Settings Tab
+#### Settings Tab *(upgraded from read-only)*
 
-Informational display of system configuration values (read-only). Shows active environment settings relevant to the deployment.
+| Feature | Details |
+|---------|---------|
+| Workforce Policies | Live-editable org policies fetched from `org_policies` table |
+| Edit policy value | Inline number input → `PATCH /api/org-policies { key, value }` → audit log |
+| System Settings | Read-only display of auth, email, session config |
+
+**Editable policies:**
+
+| Policy Key | Default | What it controls |
+|---|---|---|
+| `weekly_capacity_hours` | 40 | Per-employee weekly capacity used in timeline blocking |
+| `max_daily_hours` | 10 | Cross-task daily effort cap enforced on effort POST |
+| `effort_future_days` | 2 | How many days ahead effort can be logged |
 
 ---
 
@@ -1259,6 +1370,7 @@ skillforge/
 │   │   ├── prisma.ts              PrismaClient singleton (pg driver adapter)
 │   │   ├── session.ts             HMAC-SHA256 cookie auth
 │   │   ├── email.ts               nodemailer wrapper + console fallback
+│   │   ├── capacity.ts            Capacity helpers: getUserCapacity, checkAssignmentCapacity, getOrgPolicy
 │   │   ├── utils.ts               cn() helper
 │   │   └── mock-data.ts           Legacy mock data (analytics/career fallback only)
 │   │
@@ -1311,29 +1423,31 @@ skillforge/
 │           │       ├── approve/route.ts
 │           │       ├── reject/route.ts
 │           │       ├── deallocate/route.ts
-│           │       └── allocate/route.ts
+│           │       ├── allocate/route.ts
+│           │       └── availability/route.ts  GET committed/available hours for assign dialog
 │           ├── tasks/
-│           │   ├── route.ts
+│           │   ├── route.ts               Capacity check + audit log + assignment history on create
 │           │   ├── reports/route.ts
-│           │   └── [id]/route.ts
+│           │   └── [id]/route.ts          RBAC on assignment · audit log · skill suggestions on complete
 │           ├── effort/
-│           │   ├── route.ts
+│           │   ├── route.ts               Daily cross-task cap · policy-driven future-date window
 │           │   ├── submit-week/route.ts
 │           │   ├── pending/route.ts
 │           │   └── [id]/
 │           │       ├── route.ts           DELETE — delete draft entry
-│           │       ├── approve/route.ts
+│           │       ├── approve/route.ts   Auto-updates task.actualHours on approval
 │           │       └── reject/route.ts
 │           ├── projects/
-│           │   ├── route.ts               GET members array; POST accepts memberIds
+│           │   ├── route.ts               GET members array; POST accepts memberIds; over-alloc health
 │           │   └── [id]/route.ts          PATCH memberIds; DELETE (cascade)
 │           ├── skills/
 │           │   ├── route.ts               GET + POST (any authed user; deduplicates)
 │           │   └── [id]/route.ts          PATCH + DELETE (admin only)
 │           ├── departments/route.ts        GET all departments
-│           ├── analytics/route.ts
+│           ├── analytics/route.ts          Committed hours in workload; overAllocatedCount KPI
 │           ├── notifications/route.ts
 │           ├── audit/route.ts             Extended filters: dateFrom, dateTo, action, actorId
+│           ├── org-policies/route.ts      GET all policies; PATCH one (admin only)
 │           └── simulate/route.ts
 │
 ├── .env                           DATABASE_URL, SESSION_SECRET, EMAIL_*
@@ -1613,3 +1727,118 @@ The Craft Analyser (CA) is the workforce task management specification this appl
 - Reports page: `/api/tasks/reports` returns `counts` as a plain object — fixed `getCount()` to use `counts[status]` instead of `.find()`
 - Sidebar TypeScript: `navItems` type lacked `badge?` property — added explicit interface type
 - nodemailer types: installed `@types/nodemailer` to resolve missing module declaration
+
+---
+
+## 17. Logic Improvements (Phase 8)
+
+The following improvements were implemented to close gaps in assignment safety, data integrity, and observability.
+
+### 17.1 Timeline Blocking — Capacity Lock on Assignment
+
+**Problem:** Previously, assigning a task did not reserve any capacity. A manager could assign unlimited concurrent tasks to the same employee.
+
+**Solution:**
+- New `task_assignments` table records every assignment with an open/close period (`assignedAt` / `unassignedAt`).
+- `src/lib/capacity.ts` exports `getUserCapacity()` and `checkAssignmentCapacity()` — both compute *committed hours* from active (`assigned` / `in_progress` / `review`) tasks, not from logged hours.
+- `POST /api/tasks` and `PATCH /api/tasks/[id]` both run a capacity check before writing the assignment. The response includes `capacityWarning: string | null`.
+- The **Assign Task dialog** in the Tasks page fetches `GET /api/users/[id]/availability` for every employee and renders a colour-coded utilization bar + committed-hours figure next to each name, so managers see real-time capacity before clicking.
+
+```
+Assign Task — "Payment Gateway (16h)"
+──────────────────────────────────────
+● Arjun Sharma   24h committed · 16h free  ████████░░  60%
+⚠ Zara Khan     38h committed · 2h free   ██████████  95%  ← over-allocated
+● Yuki Tanaka    8h committed · 32h free   ██░░░░░░░░  20%
+```
+
+### 17.2 Daily Cross-Task Effort Cap
+
+**Problem:** The daily `hours <= 24` check was per-row. Logging 8h on Task A and 8h on Task B on the same day would pass both checks individually but total 16h.
+
+**Solution:** `POST /api/effort` now queries `SUM(hours WHERE userId=X AND date=D)` across all tasks before inserting. If `existing + new > max_daily_hours` (default 10h, from org policy), the request is rejected with a descriptive error message.
+
+### 17.3 Task Assignment RBAC
+
+**Problem:** `PATCH /api/tasks/[id]` accepted `assignedToId` from any authenticated user, including employees.
+
+**Solution:** If the request body contains `assignedToId`, the handler checks `session.role`. Non-manager roles receive `403 Forbidden`. Employees may still update `status`, `description`, and other non-assignment fields.
+
+### 17.4 Task Assignment History
+
+**Problem:** `tasks.assignedToId` was a single overwrite FK — reassigning silently lost the previous assignee.
+
+**Solution:** Every assignment write creates a `task_assignments` row. When an assignment is replaced or the task completes, the previous row's `unassignedAt` is set. This enables:
+- Full assignment audit trail visible in `audit_logs`
+- Capacity queries that accurately reflect current open commitments
+- Future analytics on reassignment frequency as a stress signal
+
+### 17.5 Workload Capacity Uses Committed Hours, Not Logged Hours
+
+**Problem:** The AI match scoring's `WorkloadCapacity` factor and the analytics workload chart both read from `effort_logs` (past hours). An employee just assigned three large tasks but not yet logging appeared "available."
+
+**Solution:** `GET /api/analytics` now computes `committed` hours separately (sum of `estimatedHours` on active tasks) alongside `hours` (logged this week). Utilization takes `max(logged, committed)`. The `kpis.overAllocatedCount` field shows how many team members are over their weekly capacity.
+
+### 17.6 Configurable Org Policies (Admin → Settings)
+
+**Problem:** Key thresholds (`weekly_capacity_hours`, `max_daily_hours`, `effort_future_days`) were hardcoded constants.
+
+**Solution:**
+- New `org_policies` DB table seeded with defaults.
+- `GET /api/org-policies` reads live values; `PATCH /api/org-policies` lets admins change them.
+- All server-side logic reads from `getCapacityPolicy()` in `src/lib/capacity.ts`, which falls back to safe defaults if the table is empty.
+- Admin → Settings tab now shows editable inline inputs for all three policies with save/cancel controls.
+
+### 17.7 `actualHours` Auto-Updated on Effort Approval
+
+**Problem:** `tasks.actualHours` column existed but was never populated. The estimated-vs-actual comparison in analytics and project health was always null.
+
+**Solution:** `PATCH /api/effort/[id]/approve` now recalculates `SUM(hours WHERE taskId=X AND status='approved')` after approving, then writes the result to `tasks.actualHours`. This keeps the field accurate incrementally without requiring a separate sync job.
+
+### 17.8 Project Health Factors Team Over-Allocation
+
+**Problem:** Project health only compared task completion progress vs. expected timeline. A project with an over-allocated team looked `on_track` today even though the pipeline would stall.
+
+**Solution:** `GET /api/projects` batch-loads committed hours for all project members. If any member's `committedHours >= weeklyCapacity`, the project `computeHealth()` function sets `memberOverAllocated = true`, which nudges the health to `at_risk`. The `memberOverAllocated` flag is also returned in the project response for the UI to surface a tooltip.
+
+### 17.9 Task Assignment Audit Log Always Written
+
+**Problem:** `task.assigned` audit log entries were only written by the demo simulation, never by real user actions.
+
+**Solution:** Both `POST /api/tasks` and `PATCH /api/tasks/[id]` write `audit_logs` with `action: 'task.assigned'` (old + new `assignedToId`). Status transitions write `action: 'task.status_changed'`. Policy edits write `action: 'policy.updated'`.
+
+### 17.10 `GET /api/users/[id]/availability` — New Endpoint
+
+A dedicated endpoint for the assign dialog and any future capacity-aware UI.
+
+Returns: `committedHours`, `loggedHoursThisWeek`, `availableHours`, `weeklyCapacity`, `utilization`, `overAllocated`, `activeTasks`, and a `activeTaskDetails` array with title/status/deadline per active task.
+
+### 17.11 Skill Auto-Discovery on Task Completion (Rule-Based)
+
+**Problem:** `SkillSource.ai_inferred` existed but was never triggered by real events.
+
+**Solution:** When `PATCH /api/tasks/[id]` transitions a task to `completed`, the handler compares the task's `requiredSkills` list against the assignee's current skill profile. For each required skill not already in the profile, a `skill_suggestion` notification is created pointing to `/skills`. This is rule-based (no ML required), idempotent (checks for existing unread suggestions), and fires automatically with zero extra user action.
+
+### Summary of New Files
+
+| File | Purpose |
+|------|---------|
+| `src/lib/capacity.ts` | Capacity helpers — `getUserCapacity`, `checkAssignmentCapacity`, `getCapacityPolicy` |
+| `src/app/api/users/[id]/availability/route.ts` | Full capacity info endpoint for assign dialog |
+| `src/app/api/org-policies/route.ts` | GET + PATCH org policies (admin-editable thresholds) |
+
+### Summary of Changed Files
+
+| File | Key Changes |
+|------|------------|
+| `prisma/schema.prisma` | `startDate` on Task · `task_assignments` table · `org_policies` table · `task_overdue` notification type |
+| `prisma/seed.ts` | Seeds `org_policies` with defaults |
+| `src/app/api/tasks/route.ts` | Capacity check · audit log · assignment history on create |
+| `src/app/api/tasks/[id]/route.ts` | RBAC on assignment · capacity check · audit log · assignment history · skill suggestions on complete · `actualHours` update |
+| `src/app/api/effort/route.ts` | Daily cross-task cap · policy-driven future-date window |
+| `src/app/api/effort/[id]/approve/route.ts` | Auto-updates `task.actualHours` after approval |
+| `src/app/api/analytics/route.ts` | Committed hours in workload · `overAllocatedCount` KPI |
+| `src/app/api/projects/route.ts` | Over-allocation factored into project health |
+| `src/app/(dashboard)/tasks/page.tsx` | `startDate` field · capacity bars in assign dialog · `openAssignDialog` |
+| `src/app/(dashboard)/admin/page.tsx` | Live-editable Settings tab with org policy PATCH |
+| `src/types/index.ts` | `startDate` on Task · `task_overdue` notification · `CapacityInfo` · `OrgPolicy` |

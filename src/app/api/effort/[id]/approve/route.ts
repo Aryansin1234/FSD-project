@@ -48,5 +48,17 @@ export async function PATCH(
     },
   })
 
+  // ── Auto-update task.actualHours from all approved effort logs ────────
+  const taskSum = await prisma.effortLog.aggregate({
+    where:  { taskId: log.taskId, status: 'approved' },
+    _sum:   { hours: true },
+  })
+  if (taskSum._sum.hours !== null) {
+    await prisma.task.update({
+      where: { id: log.taskId },
+      data:  { actualHours: Number(taskSum._sum.hours) },
+    })
+  }
+
   return NextResponse.json(log)
 }
